@@ -253,6 +253,11 @@ const (
 	// Allow32ByteVanity takes a 32-byte builder extra that does not decode as
 	// the vanity of a new proposal's extra instead of failing the proposal.
 	Allow32ByteVanity
+	// AdvanceOnCommitHeaderFailure moves to the next round before sending its
+	// ROUND-CHANGE when the decided header cannot be assembled, as after a
+	// round timeout, so the retry timer repeats the ROUND-CHANGE of the new
+	// round. AdvanceOnCommitFailure covers only a failed import.
+	AdvanceOnCommitHeaderFailure
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -295,6 +300,8 @@ var improvementNames = [...]string{
 	DropLegacyInbound:         "drop_legacy_inbound",
 	PrevSealByParentHash:      "prev_seal_by_parent_hash",
 	Allow32ByteVanity:         "allow_32_byte_vanity",
+
+	AdvanceOnCommitHeaderFailure: "advance_on_commit_header_failure",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.
