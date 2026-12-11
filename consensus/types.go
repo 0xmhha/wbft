@@ -250,6 +250,9 @@ const (
 	// from the parent found by hash instead of the canonical header at the
 	// parent's number.
 	PrevSealByParentHash
+	// Allow32ByteVanity takes a 32-byte builder extra that does not decode as
+	// the vanity of a new proposal's extra instead of failing the proposal.
+	Allow32ByteVanity
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -286,6 +289,7 @@ var improvementNames = [...]string{
 	DeferValidatorStart:       "defer_validator_start",
 	DropLegacyInbound:         "drop_legacy_inbound",
 	PrevSealByParentHash:      "prev_seal_by_parent_hash",
+	Allow32ByteVanity:         "allow_32_byte_vanity",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.

@@ -1328,6 +1328,12 @@ header; on a parent that is not canonical the option makes the previous seals
 match the parent that the header rule checks them against. It adds no seal
 verification and changes no block or signature format.
 
+The default-off `allow_32_byte_vanity` option accepts a builder extra of exactly
+32 bytes that does not decode as a consensus extra as the vanity of the new
+proposal, where the reference fails the proposal. A 32-byte extra that decodes
+keeps its decoded fields, a longer extra is always decoded, and a shorter one is
+padded as before. The produced header has the ordinary extra format.
+
 ### Runner terminal queue closure
 
 `Runner.Close` stops admission through `Submit`, `NewHead` and `PeerConnected`,

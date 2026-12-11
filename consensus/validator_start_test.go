@@ -565,3 +565,12 @@ func TestPrevSealByParentHashRegistration(t *testing.T) {
 		t.Fatal("prev_seal_by_parent_hash is not named")
 	}
 }
+
+func TestAllow32ByteVanityRegistration(t *testing.T) {
+	if Allow32ByteVanity != PrevSealByParentHash+1 || !KnownImprovements().Has(Allow32ByteVanity) || RestartSafety.Has(Allow32ByteVanity) {
+		t.Fatal("selection changed existing defaults or bit order")
+	}
+	if k, ok := ParseImprovement("allow_32_byte_vanity"); !ok || k != Allow32ByteVanity {
+		t.Fatal("allow_32_byte_vanity is not named")
+	}
+}

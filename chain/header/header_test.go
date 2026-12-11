@@ -554,8 +554,8 @@ func TestPrepareProposal(t *testing.T) {
 	}
 	opt := in
 	opt.Allow32ByteVanity = true
-	if _, err := PrepareProposal(b.env(0), skel(nil), opt); !errors.Is(err, ErrUnsupportedOption) {
-		t.Errorf("reserved option: %v", err)
+	if _, err := PrepareProposal(b.env(0), skel(nil), opt); err != nil {
+		t.Errorf("32-byte vanity option on a short vanity: %v", err)
 	}
 	// A stored head without seals cannot carry previous seals.
 	unsealed := b.propose(3, nil, nil)
