@@ -3,6 +3,7 @@ package sim
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,4 +180,91 @@ func TestImportWatchdogBadBlockAfterCommitSeeds(t *testing.T) {
 			t.Fatalf("seed %d: violations %v (heads %v)", seed, res.Violations, res.Heads)
 		}
 	}
+}
+
+// advance_on_commit_failure has a known liveness boundary, pinned here with
+// one seed of the bundle scenario (every node enables the option). Two nodes
+// decide block B at height 3, see its import fail, send a ROUND-CHANGE for
+// round 1 at once and reject B from then on. The other two nodes are locked
+// on B from round 0 but have not collected the COMMIT quorum yet; the F+1
+// rule pulls them into round 1 before the remaining COMMITs arrive. They
+// never import B, so they never learn that it is bad and keep the lock.
+// Every later round re-proposes B, the nodes that saw it fail reject it, and
+// the height makes no progress. Safety is unaffected: no node imports B. A
+// fix of the boundary must update this test.
+func TestAdvanceOnCommitFailureLockSplitBoundary(t *testing.T) {
+	if testing.Short() {
+		// The race-enabled short run of this package is near its time limit;
+		// the simulation job runs this test without -short.
+		t.Skip("simulation runs without -short")
+	}
+	sc := badBlockAfterCommit(18, testValidators(t, 7))
+	enableOnAll(&sc, consensus.ImprovementSet(0).With(consensus.AdvanceOnCommitFailure))
+	res, err := Run(context.Background(), sc, Output{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Violations) != len(sc.Validators) {
+		t.Fatal("known boundary changed", res.Violations)
+	}
+	for _, violation := range res.Violations {
+		if violation.Kind != "progress" {
+			t.Fatal("unexpected non-progress violation", violation)
+		}
+	}
+	for _, head := range res.Heads {
+		if head != 2 {
+			t.Fatal("known stall height changed", res.Heads)
+		}
+	}
+	failed := map[string]string{}   // node -> hash of the block that failed import at height 3
+	causes := map[string][]string{} // node -> causes of entering height 3, round 1
+	proposals := map[string]int{}   // digest -> accepted PRE-PREPAREs at height 3
+	for _, raw := range res.Events {
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var r struct {
+				Kind   event.Kind `json:"kind"`
+				Node   string     `json:"node"`
+				Number string     `json:"number"`
+				Hash   string     `json:"hash"`
+				Digest string     `json:"digest"`
+				Cause  string     `json:"cause"`
+				View   struct {
+					Seq   string `json:"seq"`
+					Round string `json:"round"`
+				} `json:"view"`
+			}
+			if err := json.Unmarshal([]byte(line), &r); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case r.Kind == event.ImportFail && r.Number == "3":
+				failed[r.Node] = r.Hash
+			case r.Kind == event.RoundEnter && r.View.Seq == "3" && r.View.Round == "1":
+				causes[r.Node] = append(causes[r.Node], r.Cause)
+			case r.Kind == event.PreprepareAccept && r.View.Seq == "3":
+				proposals[r.Digest]++
+			}
+		}
+	}
+	var bad string
+	for _, hash := range failed {
+		bad = hash
+	}
+	if len(failed) != 2 || len(causes) != len(sc.Validators) {
+		t.Fatal("known split changed", failed, causes)
+	}
+	for node, entered := range causes {
+		want := event.CauseFPlusOne
+		if failed[node] != "" {
+			want = event.CauseFinalizeFail
+		}
+		if (failed[node] != "" && failed[node] != bad) || !slices.Contains(entered, want) {
+			t.Fatal("known split changed", node, failed, entered)
+		}
+	}
+	if len(proposals) != 1 || proposals[bad] <= len(sc.Validators) {
+		t.Fatal("the locked block was not the only proposal of the height", proposals)
+	}
+	t.Logf("known lock split boundary retained: heads=%v, %d nodes saw the import fail, %d PRE-PREPAREs of the same block accepted; not a liveness acceptance", res.Heads, len(failed), proposals[bad])
 }
