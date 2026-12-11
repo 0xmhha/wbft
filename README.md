@@ -1073,6 +1073,10 @@ separate deterministic case with every import taking longer than the round
 timeout records an existing progress boundary: the all-enabled configuration
 progresses, while the default and half-enabled configurations do not. That
 boundary is retained explicitly and is not a mixed-deployment liveness claim.
+In the deterministic simulator, a node with either option receives the import
+result when the import completes, and its core keeps handling messages and
+timers meanwhile, as with the commit goroutine of a node; other nodes keep the
+immediate result.
 
 `advance_on_commit_failure` separately advances to the next round on a failed
 import of the current decided block. Results must match both its hash and its

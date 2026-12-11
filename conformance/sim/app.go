@@ -63,6 +63,9 @@ type app struct {
 	bad     map[types.Hash]bool
 	pending map[uint64]*types.Block
 	gen     int // import generation; pending imports of an earlier one are dropped
+	// importing is set while a reported commit import is in flight; a clean
+	// stop waits for it as the runner refuses to discard the commit call.
+	importing bool
 }
 
 func newApp(n *node) *app {
@@ -92,6 +95,7 @@ func (a *app) snapshot(h *types.Header) {
 // dropPending forgets imports in flight (a crash or a stop).
 func (a *app) dropPending() {
 	a.gen++
+	a.importing = false
 	if a.sealing != nil {
 		a.sealing.kill()
 	}
@@ -288,7 +292,8 @@ func (s *simulation) candidates(e uint64) []types.CandidateEntry {
 }
 
 // FinalizeBlock implements runner.App: the block is imported after the
-// import time; the result is not reported back (the core ignores it).
+// import time and the call returns at once. Nodes without the import options
+// keep this synchronous call; see reportedImportApplication.
 func (a *app) FinalizeBlock(b *types.Block, _ types.Round) error { return a.finalizeImport(b) }
 func (a *app) importDelay(b *types.Block) time.Duration {
 	s := a.n.s
@@ -313,6 +318,42 @@ func (a *app) importDelay(b *types.Block) time.Duration {
 }
 func (a *app) finalizeImport(b *types.Block) error {
 	return a.scheduleImport(b, event.PathSealedLocally)
+}
+
+// reportedImportApplication reports the import outcome of a decided block as
+// the commit result once the import completes. Only nodes that act on that
+// result (the committed-import watchdog or advancing on a failed commit) use
+// it; other nodes keep the synchronous FinalizeBlock above, so their timing
+// is unchanged. Core inputs keep flowing while the import is in flight
+// (runner.ConcurrentManualFinalizer), as the consensus loop of a node keeps
+// handling messages and timers while its commit goroutine imports the block.
+type reportedImportApplication struct{ *app }
+
+func (a reportedImportApplication) FinalizeBlockManual(b *types.Block, _ types.Round, complete func(error)) {
+	d := a.importDelay(b)
+	gen := a.gen
+	a.importing = true
+	a.n.clock.AfterFunc(d, func() {
+		if gen != a.gen {
+			return
+		}
+		err := a.importBlock(b, event.PathSealedLocally)
+		if stored := a.chain.byNum[index(b.Header)]; stored != nil && codec.BlockHash(stored.Header) == codec.BlockHash(b.Header) {
+			// The block is on the chain; the error of a later pending
+			// block imported after it is not this block's outcome.
+			err = nil
+		}
+		a.importing = false
+		complete(err)
+	})
+}
+
+// FinalizesConcurrently keeps core inputs flowing during the commit call.
+func (reportedImportApplication) FinalizesConcurrently() {}
+
+// reportsImport reports whether a node acts on the commit result.
+func reportsImport(o consensus.Options) bool {
+	return o.Improvements.Has(consensus.WatchCommittedImport) || o.Improvements.Has(consensus.AdvanceOnCommitFailure)
 }
 func (a *app) scheduleImport(b *types.Block, path string) error {
 	d := a.importDelay(b)

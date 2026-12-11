@@ -327,6 +327,8 @@ func (n *node) start() {
 	var application runner.App = n.app
 	if n.app.sealing != nil {
 		application = sealingApplication{n.app}
+	} else if reportsImport(opts) {
+		application = reportedImportApplication{n.app}
 	}
 	processing, workers := n.processingModel()
 	r, err := runner.New(runner.Config{Core: opts, ReplayWAL: n.spec.ReplayWAL, Manual: true, Workers: workers, NextHeight: n.spec.NextHeight, ReceiveCache: receiveOptions, ValidatorHistory: n.spec.ValidatorHistory},
@@ -450,7 +452,7 @@ func (n *node) pump() bool {
 		return false
 	}
 	if n.stopRequested {
-		if n.r.ProcessingPending() {
+		if n.r.ProcessingPending() || n.app.importing {
 			return false
 		}
 		restart := n.restartRequested
@@ -478,7 +480,7 @@ func (n *node) pump() bool {
 func (n *node) stop() {
 	n.engineActions = nil
 	n.restartRequested = false
-	if n.r != nil && n.r.ProcessingPending() {
+	if n.r != nil && (n.r.ProcessingPending() || n.app.importing) {
 		n.stopRequested, n.down = true, true
 		return
 	}

@@ -112,7 +112,7 @@ func (r *Runner) pumpProcessing() bool {
 		for r.inbox.checkOne(true) {
 			progressed = true
 		}
-		if !r.manualCommitPending.Load() && !r.manualStepPending {
+		if !r.commitPausesInputs() && !r.manualStepPending {
 			if r.processOne() {
 				progressed = true
 			}
