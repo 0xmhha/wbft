@@ -45,7 +45,10 @@ func (e *Engine) verifyCertificate(h *types.Header, round uint32, phase types.Se
 		if _, err = codec.DecodeExtra(h); err != nil {
 			return ErrFinality
 		}
-		message = codec.SealData(h, round, phase)
+		message, err = codec.SealDataChecked(h, round, phase)
+		if err != nil {
+			return ErrFinality
+		}
 	} else {
 		message, err = wire.SealData(h, round, phase, e.cfg.Codec)
 		if err != nil {

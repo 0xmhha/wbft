@@ -168,9 +168,10 @@ func (st *step) handlePreprepare(v *Verified) (bool, int) {
 
 // broadcastVote sends the PREPARE or COMMIT of the current view for the
 // accepted proposal, with seal_data(header, uint32(round), type) for the
-// runner to seal.
+// runner to seal. Nothing is sent when the seal data cannot be computed: a
+// node never seals the constant seal data of an undecodable extra.
 //
-// Spec: WBFT-SM-040, WBFT-SM-044
+// Spec: WBFT-SM-040, WBFT-SM-044, WBFT-CRYPTO-044
 func (st *step) broadcastVote(code codec.Code) {
 	s := st.s
 	p := s.cur.preprepare.Msg.Proposal
@@ -178,8 +179,12 @@ func (st *step) broadcastVote(code codec.Code) {
 	if code == codec.CodeCommit {
 		t = types.CommitSeal
 	}
+	sealData, err := codec.SealDataChecked(p.Header, s.cur.view.Round.RefLow32(), t) //wbft:low64 HH-74
+	if err != nil {
+		return
+	}
 	m := &codec.Message{Code: code, View: s.cur.view, Digest: blockHash(p)}
-	st.broadcast(m, codec.SealData(p.Header, s.cur.view.Round.RefLow32(), t)) //wbft:low64 HH-74
+	st.broadcast(m, sealData)
 }
 
 // verifySeal checks that sealer is a member of vs and that seal is its BLS
@@ -203,7 +208,11 @@ func verifySeal(vs *validator.Set, h *types.Header, round uint32, t types.SealTy
 	if err != nil {
 		return false
 	}
-	return bls.Verify(pk, codec.SealData(h, round, t), sig)
+	msg, err := codec.SealDataChecked(h, round, t)
+	if err != nil {
+		return false
+	}
+	return bls.Verify(pk, msg, sig)
 }
 
 // checkVote checks the digest and the seal of a PREPARE or COMMIT against
