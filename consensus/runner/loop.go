@@ -80,7 +80,7 @@ func (r *Runner) Pump() bool {
 	}
 	did := false
 	for {
-		if r.manualCommitPending.Load() {
+		if r.commitPausesInputs() {
 			return did
 		}
 		progressed := false
