@@ -262,6 +262,12 @@ const (
 	// of frames whose signature cannot be recovered within a window. It
 	// departs from WBFT-NET-044, which keeps such a peer connected.
 	DisconnectInvalidSigners
+	// PauseOnResync stops the core during a synchronisation after the first
+	// one when the application reports a gap of at least a minimum, and
+	// starts it again when the synchronisation ends or the head stops
+	// advancing for a limit. It departs from SNET-SYNC-030, which stops the
+	// core only before the first synchronisation completed.
+	PauseOnResync
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -307,6 +313,7 @@ var improvementNames = [...]string{
 
 	AdvanceOnCommitHeaderFailure: "advance_on_commit_header_failure",
 	DisconnectInvalidSigners:     "disconnect_invalid_signers",
+	PauseOnResync:                "pause_on_resync",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.

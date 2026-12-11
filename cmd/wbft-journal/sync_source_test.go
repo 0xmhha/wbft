@@ -24,7 +24,7 @@ func syncFixture(t *testing.T, fs fsys.FS, mode string, timer, cache bool) {
 		core.SyncTrace = 0
 	}
 	if mode == "future-capability" {
-		core.SyncTrace = 2
+		core.SyncTrace = journal.SyncTraceGapVersion + 1
 	}
 	j, err := journal.Open(journal.Options{FS: fs, Dir: "/sync", Synchronous: true}, journal.Identity{Self: nodeA, Run: "sync-fixture", Core: core})
 	if err != nil {

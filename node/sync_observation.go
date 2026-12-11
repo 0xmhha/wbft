@@ -1,6 +1,18 @@
 package node
 
-import "github.com/0xmhha/wbft/observe/journal"
+import (
+	"time"
+
+	"github.com/0xmhha/wbft/consensus"
+	"github.com/0xmhha/wbft/observe/event"
+	"github.com/0xmhha/wbft/observe/journal"
+)
+
+// Default limits of the improvement pause_on_resync.
+const (
+	defaultResyncPauseMinGap   = 32
+	defaultResyncPauseMaxStall = 30 * time.Second
+)
 
 // The caller holds syncMu. Exhaustion never aliases an earlier identity.
 func nextSyncSequence(last *uint64) uint64 {
@@ -22,10 +34,59 @@ func (n *Node) recordSync(rec *journal.SyncRec) {
 	w.Put(journal.Record{Body: rec})
 }
 
+// syncTrace is the sync trace the node declares in its journal: the gap
+// fields are written only with pause_on_resync.
+func (n *Node) syncTrace() uint64 {
+	if n.coreImprovements.Has(consensus.PauseOnResync) {
+		return journal.SyncTraceGapVersion
+	}
+	return journal.SyncTraceVersion
+}
+
+// resyncLimits are the minimum gap and the stall limit of pause_on_resync.
+func (n *Node) resyncLimits() (uint64, time.Duration) {
+	minGap, maxStall := n.cfg.ResyncPauseMinGap, n.cfg.ResyncPauseMaxStall
+	if minGap == 0 {
+		minGap = defaultResyncPauseMinGap
+	}
+	if maxStall <= 0 {
+		maxStall = defaultResyncPauseMaxStall
+	}
+	return minGap, maxStall
+}
+
+// armResyncStall starts the stall timer of a pause; the caller holds syncMu.
+func (n *Node) armResyncStall(d time.Duration) {
+	if n.resyncStall != nil {
+		n.resyncStall.Stop()
+	}
+	n.resyncStall = n.clock.AfterFunc(d, func() {
+		select {
+		case n.resyncWake <- struct{}{}:
+		default:
+		}
+	})
+}
+
+// endResyncPause clears a pause and its timer; the caller holds syncMu.
+func (n *Node) endResyncPause() {
+	n.resyncPaused = false
+	if n.resyncStall != nil {
+		n.resyncStall.Stop()
+		n.resyncStall = nil
+	}
+}
+
 // handleSync preserves the latest-state policy: requests may be superseded,
 // and multiple wakes can handle the same request. Only actual control calls
 // get event cursors; timestamps never establish a control boundary.
+//
+// With pause_on_resync, a synchronisation after the first one that reports
+// a gap of at least the minimum also stops the core, unless a stall already
+// started the core during that synchronisation.
 func (n *Node) handleSync() {
+	pauseOn := n.coreImprovements.Has(consensus.PauseOnResync)
+	minGap, maxStall := n.resyncLimits()
 	n.syncMu.Lock()
 	s := n.syncLatest
 	first := n.firstSync
@@ -36,8 +97,15 @@ func (n *Node) handleSync() {
 	if !s.Syncing && s.Success {
 		n.firstSync = true
 	}
+	pause := pauseOn && s.Syncing && first && s.GapKnown && s.Gap >= minGap && !n.resyncStallUsed
+	if !s.Syncing {
+		n.resyncStallUsed = false
+	}
 	rec := &journal.SyncRec{Stage: "processed", Request: n.syncRequest, Operation: nextSyncSequence(&n.syncOperations),
 		Syncing: s.Syncing, Success: s.Success, FirstBefore: first, FirstAfter: n.firstSync, Action: "none"}
+	if pauseOn {
+		rec.Gap, rec.GapKnown = s.Gap, s.GapKnown
+	}
 	n.syncMu.Unlock()
 	rec.SequenceExhausted = rec.Request == 0 || rec.Operation == 0
 	n.mu.Lock()
@@ -51,6 +119,19 @@ func (n *Node) handleSync() {
 		}
 	}
 	switch {
+	case pause && n.r.Running():
+		before("stop")
+		rec.Reason, rec.MinGap, rec.MaxStallMs = "resync_gap", minGap, uint64(maxStall/time.Millisecond)
+		if err := n.r.Stop(); err != nil {
+			rec.Failed = true
+			n.log.Warn("stop the core for a resynchronisation", "err", err)
+			break
+		}
+		head := n.d.App.Head()
+		n.syncMu.Lock()
+		n.resyncPaused, n.resyncHead = true, head.Number
+		n.armResyncStall(maxStall)
+		n.syncMu.Unlock()
 	case s.Syncing && !first && n.r.Running():
 		before("stop")
 		if err := n.r.Stop(); err != nil {
@@ -60,11 +141,66 @@ func (n *Node) handleSync() {
 	case !s.Syncing && !n.r.Running():
 		head := n.d.App.Head()
 		before("start")
+		n.syncMu.Lock()
+		n.endResyncPause()
+		n.syncMu.Unlock()
 		if err := n.r.Start(n.ctx, head.Number.AddUint64(1)); err != nil {
 			rec.Failed = true
 			n.log.Warn("start the core after synchronisation", "err", err)
 		}
 	}
+	n.finishSync(rec, ev)
+}
+
+// handleResyncStall checks a pause of pause_on_resync when its stall timer
+// fires: a head that advanced since the pause or the last check re-arms
+// the timer; a head that did not starts the core, and the synchronisation
+// does not stop it again. The peer's claimed gap is not verified, so the
+// stall limit bounds a pause that a false claim caused.
+func (n *Node) handleResyncStall() {
+	minGap, maxStall := n.resyncLimits()
+	n.syncMu.Lock()
+	if !n.resyncPaused {
+		n.syncMu.Unlock()
+		return
+	}
+	head := n.d.App.Head()
+	if head.Number.Cmp(n.resyncHead) != 0 {
+		n.resyncHead = head.Number
+		n.armResyncStall(maxStall)
+		n.syncMu.Unlock()
+		return
+	}
+	n.endResyncPause()
+	n.resyncStallUsed = true
+	if n.r.Running() {
+		n.syncMu.Unlock()
+		return
+	}
+	rec := &journal.SyncRec{Stage: "processed", Request: n.syncRequest, Operation: nextSyncSequence(&n.syncOperations),
+		FirstBefore: n.firstSync, FirstAfter: n.firstSync, Action: "start",
+		Reason: "resync_stall", MinGap: minGap, MaxStallMs: uint64(maxStall / time.Millisecond)}
+	if s := n.syncLatest; s != nil {
+		rec.Syncing, rec.Success, rec.Gap, rec.GapKnown = s.Syncing, s.Success, s.Gap, s.GapKnown
+	}
+	n.syncMu.Unlock()
+	rec.SequenceExhausted = rec.Request == 0 || rec.Operation == 0
+	n.mu.Lock()
+	ev := n.ev
+	n.mu.Unlock()
+	rec.RunningBefore = false
+	if ev != nil {
+		rec.EventBefore, rec.EventsAvailable = ev.Seq(), true
+	}
+	if err := n.r.Start(n.ctx, head.Number.AddUint64(1)); err != nil {
+		rec.Failed = true
+		n.log.Warn("start the core after a stalled resynchronisation", "err", err)
+	}
+	n.finishSync(rec, ev)
+}
+
+// finishSync completes and records a processed sync control.
+func (n *Node) finishSync(rec *journal.SyncRec, ev *event.Writer) {
 	if rec.EventsAvailable {
 		rec.EventAfter = ev.Seq()
 		if rec.EventAfter < rec.EventBefore {

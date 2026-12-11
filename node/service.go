@@ -225,7 +225,11 @@ func (s *service) OnSyncState(st app.SyncState) {
 	request := nextSyncSequence(&s.n.syncRequests)
 	s.n.syncRequest = request
 	s.n.syncMu.Unlock()
-	s.n.recordSync(&journal.SyncRec{Stage: "requested", Request: request, Syncing: st.Syncing, Success: st.Success, SequenceExhausted: request == 0})
+	rec := &journal.SyncRec{Stage: "requested", Request: request, Syncing: st.Syncing, Success: st.Success, SequenceExhausted: request == 0}
+	if s.n.coreImprovements.Has(consensus.PauseOnResync) {
+		rec.Gap, rec.GapKnown = st.Gap, st.GapKnown
+	}
+	s.n.recordSync(rec)
 	select {
 	case s.n.syncWake <- struct{}{}:
 	default:
