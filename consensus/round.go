@@ -441,6 +441,15 @@ func (st *step) onCommitResult(result CommitResult) {
 	if !s.opt.Improvements.Has(AdvanceOnCommitFailure) {
 		return
 	}
+	st.advanceAfterCommitFailure()
+}
+
+// advanceAfterCommitFailure leaves the decided view after the decided block
+// could not be committed: to the new head's height when the head reached
+// the view's sequence meanwhile, otherwise to the next round, as after a
+// round timeout, with its ROUND-CHANGE.
+func (st *step) advanceAfterCommitFailure() {
+	s := st.s
 	if head := st.env.Head().Header; head != nil && head.Number.Cmp(s.cur.view.Sequence) >= 0 {
 		st.startNewRound(types.Round{}, causeNewHead)
 		return

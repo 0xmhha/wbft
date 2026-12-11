@@ -293,7 +293,8 @@ func (st *step) emitQuorum(what string, count int) {
 
 // decide moves to Committed, builds the seal lists from the stored PREPAREs
 // and COMMITs and finalizes. A failed finalize sends ROUND-CHANGE for the next
-// round without leaving the view; the round timer keeps running.
+// round without leaving the view; the round timer keeps running. With
+// AdvanceOnCommitHeaderFailure the node moves to the next round first.
 //
 // Spec: WBFT-SM-047, WBFT-SM-048, WBFT-SM-049, WBFT-SM-050
 func (st *step) decide() bool {
@@ -313,6 +314,10 @@ func (st *step) decide() bool {
 	}
 	blk, err := st.env.CommitHeader(p, s.cur.view.Round, s.validators, seals(s.cur.prepares), seals(s.cur.commits))
 	if err != nil {
+		if s.opt.Improvements.Has(AdvanceOnCommitHeaderFailure) {
+			st.advanceAfterCommitFailure()
+			return false
+		}
 		st.broadcastRoundChange(s.cur.view.Round.AddUint64(1))
 		return false
 	}

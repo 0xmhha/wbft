@@ -1150,6 +1150,18 @@ none with `commit_watchdog` alone or the default behavior;
 boundary is fixed, this option should not be part of the default behavior or of
 an `improved` profile.
 
+`advance_on_commit_header_failure` covers the other failure after a decision:
+the decided header cannot be assembled from the stored seals (`CommitHeader`
+fails), before any import. By default the node then sends ROUND-CHANGE for
+the next round but stays in the decided view, so its retry timer repeats a
+ROUND-CHANGE of the decided round with that round as its prepared round. With
+the option the node moves to the next round first, as after a round timeout,
+and its retries repeat the ROUND-CHANGE of the new round. Validity is
+unchanged; leaving the decided view departs from WBFT-SM-049, WBFT-SM-050 and
+the failed-finalize case of WBFT-SM-051. The option is separate from `advance_on_commit_failure` and does
+not share its liveness boundary: no block is recorded as bad and every node
+keeps the same lock.
+
 The runner appends the decided view to import-result input records only when
 one of these options is enabled. Older two-field input records retain their
 original encoding. Readers of new opted-in journals and WALs must understand
