@@ -192,6 +192,7 @@ func (s *service) OnNewHead(ev app.NewHead) {
 	hash := codec.BlockHash(ev.Header)
 	s.n.paths.put(hash, ev.Path)
 	s.n.emit(event.Record{Kind: event.NewHead, Fields: newHeadFields(ev.Header, hash, ev.Path.String())})
+	s.n.warnIrregularEpochInfo(ev.Header)
 	// The application stores a block's snapshot before it announces the
 	// head (app-interface.md 8.3); otherwise the child's PRE-PREPARE finds
 	// no parent snapshot.

@@ -393,3 +393,16 @@ func TestNewSetFromEpochInfo(t *testing.T) {
 		t.Errorf("short key list: %v", err)
 	}
 }
+
+// A nil EpochInfo is an error, not a panic, as for the lookups that find an
+// epoch header without one.
+func TestNewSetFromNilEpochInfo(t *testing.T) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("panic: %v", r)
+		}
+	}()
+	if s, err := NewSetFromEpochInfo(nil, types.ProposerPolicy{}); s != nil || !errors.Is(err, ErrEpochInfoNil) {
+		t.Fatalf("nil EpochInfo: %v, %v", s, err)
+	}
+}
