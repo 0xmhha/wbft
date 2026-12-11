@@ -221,8 +221,7 @@ func (a *app) build(head *types.Header) (*types.Block, error) {
 	skel := &types.Header{ParentHash: codec.BlockHash(head), UncleHash: types.EmptyUncleHash, Number: n, Root: root,
 		GasLimit: head.GasLimit, BaseFee: head.BaseFee, Extra: []byte("wbft-sim")}
 	ep, ec := a.n.r.Snapshot().ExtraSeals(head)
-	h, err := header.PrepareProposal(a.env(), skel, header.ProposalInputs{Coinbase: a.n.v.address, Signer: randao{a.n, n},
-		ExtraPrepared: ep, ExtraCommitted: ec, ParentGasTip: uint256.NewInt(types.InitialGasTip)})
+	h, err := header.PrepareProposal(a.env(), skel, a.proposalInputs(n, ep, ec))
 	if err != nil {
 		return nil, err
 	}
@@ -260,6 +259,13 @@ func (a *app) build(head *types.Header) (*types.Block, error) {
 		}
 	}
 	return &types.Block{Header: h, Body: types.BodyRaw{txs, {0xc0}}}, nil
+}
+
+// proposalInputs are the proposal inputs of the block at height n.
+func (a *app) proposalInputs(n types.Height, ep, ec []types.SealEntry) header.ProposalInputs {
+	return header.ProposalInputs{Coinbase: a.n.v.address, Signer: randao{a.n, n},
+		ExtraPrepared: ep, ExtraCommitted: ec, ParentGasTip: uint256.NewInt(types.InitialGasTip),
+		VerifyMergedPrevSeals: a.n.spec.Options.Improvements.Has(consensus.VerifyMergedPrevSeals)}
 }
 
 // candidates returns the candidate list of the state after epoch block e.
