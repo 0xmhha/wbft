@@ -94,6 +94,25 @@ type ManualFinalizer interface {
 	FinalizeBlockManual(b *types.Block, round types.Round, complete func(error))
 }
 
+// ConcurrentManualFinalizer is a ManualFinalizer whose outstanding commit
+// call does not pause core input processing, as the commit goroutine of a
+// non-manual runner does not. Commit calls stay serial and in height order,
+// and Stop/Close still refuse to discard an outstanding call.
+type ConcurrentManualFinalizer interface {
+	ManualFinalizer
+	FinalizesConcurrently()
+}
+
+// commitPausesInputs reports whether an outstanding manual commit call stops
+// core input processing.
+func (r *Runner) commitPausesInputs() bool {
+	if !r.manualCommitPending.Load() {
+		return false
+	}
+	_, concurrent := r.d.App.(ConcurrentManualFinalizer)
+	return !concurrent
+}
+
 // EventSink takes event records; *event.Writer is one.
 type EventSink interface {
 	Write(r event.Record, at event.Stamp) error
