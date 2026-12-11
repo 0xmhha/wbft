@@ -57,8 +57,10 @@ type epochInfoRLP struct {
 }
 
 // extraRLP is the ten-item WBFTExtra list. The "nil" tags make an empty list
-// decode as an absent seal or EpochInfo and reject an empty string there; a
-// big integer is never absent after decoding (an empty string is 0).
+// decode as an absent seal or EpochInfo and reject an empty string there. The
+// gas tip has no such tag: the RLP library codes *big.Int before pointers, so
+// an absent gas tip encodes as 0x80 like 0, 0x80 decodes to a present 0, and
+// an empty list is rejected there.
 type extraRLP struct {
 	VanityData        []byte
 	RandaoReveal      []byte
@@ -66,9 +68,9 @@ type extraRLP struct {
 	PrevPreparedSeal  *aggSealRLP `rlp:"nil"`
 	PrevCommittedSeal *aggSealRLP `rlp:"nil"`
 	Round             uint32
-	PreparedSeal      *aggSealRLP   `rlp:"nil"`
-	CommittedSeal     *aggSealRLP   `rlp:"nil"`
-	GasTip            *big.Int      `rlp:"nil"`
+	PreparedSeal      *aggSealRLP `rlp:"nil"`
+	CommittedSeal     *aggSealRLP `rlp:"nil"`
+	GasTip            *big.Int
 	EpochInfo         *epochInfoRLP `rlp:"nil"`
 }
 
