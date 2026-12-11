@@ -30,6 +30,7 @@ import (
 	"math/big"
 
 	"github.com/0xmhha/wbft/chain/validator"
+	"github.com/0xmhha/wbft/chain/validator/source"
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/types"
 	"github.com/holiman/uint256"
@@ -273,7 +274,11 @@ func verifySteps(env *Env, h *types.Header, parents []*types.Header, v, vp *vali
 		return stepErr("H15a", "ErrUnauthorized", ErrUnauthorized)
 	}
 	// H15b: blacklist at the parent state, from the parent's snapshot.
-	if s, ok := env.snapshot(h.ParentHash); ok {
+	s, ok, err := env.snapshot(h.ParentHash)
+	if err != nil {
+		return stepErr("H15b", "ErrSnapshotBuild", err)
+	}
+	if ok {
 		if s.Eligibility(h.Coinbase) == types.Ineligible {
 			return stepErr("H15b", "ErrBlacklistedSigner", fmt.Errorf("%w: %s", ErrBlacklistedSigner, h.Coinbase.Hex()))
 		}
@@ -340,15 +345,32 @@ func verifySteps(env *Env, h *types.Header, parents []*types.Header, v, vp *vali
 func (env *Env) snapshot(hash types.Hash) (snap interface {
 	Eligibility(types.Address) types.Eligibility
 	GasTip() *uint256.Int
-}, ok bool) {
+}, ok bool, err error) {
+	s, ok, err := env.lookupSnapshot(hash)
+	if !ok {
+		return nil, false, err
+	}
+	return s, true, nil
+}
+
+// lookupSnapshot reads the parent snapshot: not ok without one, and an
+// ErrSnapshotBuild error when a SnapshotLookup cannot build it.
+func (env *Env) lookupSnapshot(hash types.Hash) (*source.AuthoritySnapshot, bool, error) {
 	if env.Snapshots == nil {
-		return nil, false
+		return nil, false, nil
+	}
+	if l, ok := env.Snapshots.(SnapshotLookup); ok {
+		s, err := l.Lookup(hash)
+		if err != nil {
+			return nil, false, fmt.Errorf("%w: %w", ErrSnapshotBuild, err)
+		}
+		return s, s != nil, nil
 	}
 	s, ok := env.Snapshots.Get(hash)
 	if !ok || s == nil {
-		return nil, false
+		return nil, false, nil
 	}
-	return s, true
+	return s, true, nil
 }
 
 // gasTipStep is H21: the gas tip of h against the parent state. The parent is
@@ -363,7 +385,10 @@ func (env *Env) gasTipStep(h *types.Header, x *types.WBFTExtra, opt Options) err
 	if parent == nil || parent.Root == (types.Hash{}) {
 		return nil
 	}
-	s, ok := env.snapshot(h.ParentHash)
+	s, ok, err := env.snapshot(h.ParentHash)
+	if err != nil {
+		return stepErr("H21", "ErrSnapshotBuild", err)
+	}
 	if !ok {
 		if opt.Mode == Proposal {
 			return stepErr("H21", "ErrSnapshotMissing", ErrSnapshotMissing)

@@ -42,6 +42,7 @@ var (
 	ErrGasTipUnavailable      = errors.New("WBFT: gas tip of the parent state is not available")
 	ErrParentRootEmpty        = errors.New("WBFT: parent state root is empty")
 	ErrSnapshotMissing        = errors.New("authority snapshot of the parent is missing")
+	ErrSnapshotBuild          = errors.New("authority snapshot of the parent cannot be built")
 	ErrInvalidProposal        = errors.New("invalid proposal")
 	ErrInvalidNumber          = errors.New("invalid header number")
 	ErrBlacklistedHash        = errors.New("blacklisted hash")
