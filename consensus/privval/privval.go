@@ -120,6 +120,9 @@ type Options struct {
 	// Faults is called at the fault points of the sign state write.
 	Faults  faultpoint.Handler
 	Sources *SourceOptions
+	// BLSSecret is the 32-byte BLS secret key the signer seals with. Nil
+	// derives it from the node key (WBFT-CRYPTO-020).
+	BLSSecret []byte
 }
 
 // FileSigner signs with a node key file and keeps its sign state in a file.
@@ -171,11 +174,11 @@ func OpenFileSigner(opt Options, keyFile, stateFile string) (*FileSigner, error)
 // NewKeySigner returns a signer for the 32-byte secret key with its sign state
 // in stateFile on fs. Tests and simulations use it with test keys.
 func NewKeySigner(fs fsys.FS, faults faultpoint.Handler, secret []byte, stateFile string) (*FileSigner, error) {
-	return newSigner(fs, faults, secret, stateFile)
+	return newSigner(fs, faults, secret, nil, stateFile)
 }
 
-func newSigner(fs fsys.FS, faults faultpoint.Handler, secret []byte, stateFile string) (*FileSigner, error) {
-	s, err := newSignerMaterial(fs, faults, secret, stateFile)
+func newSigner(fs fsys.FS, faults faultpoint.Handler, secret, blsSecret []byte, stateFile string) (*FileSigner, error) {
+	s, err := newSignerMaterial(fs, faults, secret, blsSecret, stateFile)
 	if err != nil {
 		return nil, err
 	}
@@ -194,12 +197,19 @@ func newSigner(fs fsys.FS, faults faultpoint.Handler, secret []byte, stateFile s
 	return s, nil
 }
 
-func newSignerMaterial(fs fsys.FS, faults faultpoint.Handler, secret []byte, stateFile string) (*FileSigner, error) {
+// newSignerMaterial holds the keys of a signer: the node key and the BLS
+// key, blsSecret or, when it is nil, the key derived from the node key.
+func newSignerMaterial(fs fsys.FS, faults faultpoint.Handler, secret, blsSecret []byte, stateFile string) (*FileSigner, error) {
 	key, err := ecdsa.PrivateKeyFromBytes(secret)
 	if err != nil {
 		return nil, err
 	}
-	bk, err := bls.DeriveSecretKey(secret)
+	var bk *bls.SecretKey
+	if blsSecret != nil {
+		bk, err = bls.SecretKeyFromBytes(blsSecret)
+	} else {
+		bk, err = bls.DeriveSecretKey(secret)
+	}
 	if err != nil {
 		return nil, err
 	}

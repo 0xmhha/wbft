@@ -87,7 +87,7 @@ func NewKeySignerWithOptions(opt Options, secret []byte, stateFile string) (*Fil
 	if fs == nil {
 		fs = fsys.OS{}
 	}
-	s, err := newSigner(fs, opt.Faults, secret, stateFile)
+	s, err := newSigner(fs, opt.Faults, secret, opt.BLSSecret, stateFile)
 	if err != nil {
 		return nil, err
 	}

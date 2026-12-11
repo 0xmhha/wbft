@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/0xmhha/wbft/crypto/bls"
 	"github.com/0xmhha/wbft/crypto/ecdsa"
 )
 
@@ -99,6 +100,42 @@ func checkKeyFileEnd(r *bufio.Reader) error {
 			return ErrKeyFileLong
 		}
 	}
+}
+
+// ErrBLSKeyFile reports a BLS key file whose value is not a BLS secret key.
+var ErrBLSKeyFile = errors.New("privval: BLS key file does not hold a BLS secret key")
+
+// ParseBLSKeyFile reads a BLS key file: 64 hex characters of the 32-byte
+// big-endian BLS secret key, followed by at most two newline characters, as
+// a node key file. A value that is zero or not below the group order is
+// refused.
+func ParseBLSKeyFile(data []byte) ([]byte, error) {
+	r := bufio.NewReader(bytes.NewReader(data))
+	buf := make([]byte, 64)
+	n, err := readASCII(buf, r)
+	if err != nil {
+		return nil, err
+	}
+	if n != len(buf) {
+		return nil, ErrKeyFileShort
+	}
+	if err := checkKeyFileEnd(r); err != nil {
+		return nil, err
+	}
+	key, err := hex.DecodeString(string(buf))
+	if err != nil {
+		return nil, ErrKeyFileHex
+	}
+	if _, err := bls.SecretKeyFromBytes(key); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBLSKeyFile, err)
+	}
+	return key, nil
+}
+
+// FormatBLSKeyFile returns the BLS key file content of a 32-byte BLS secret
+// key: 64 lowercase hex characters without a newline.
+func FormatBLSKeyFile(key []byte) []byte {
+	return []byte(hex.EncodeToString(key))
 }
 
 // FormatKeyFile returns the key file content of a 32-byte secret key, as

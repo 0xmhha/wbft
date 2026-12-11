@@ -80,10 +80,16 @@ func InspectSignState(fs fsys.FS, file string, self types.Address, domain *types
 // OpenKeySigner rechecks the same source and key before the first mutation.
 // A fresh empty profile is durable before a signer can return any signature.
 func (snapshot *StateSnapshot) OpenKeySigner(secret []byte, faults faultpoint.Handler, sources *SourceOptions) (*FileSigner, error) {
+	return snapshot.OpenKeySignerWithBLS(secret, nil, faults, sources)
+}
+
+// OpenKeySignerWithBLS is OpenKeySigner with a separate BLS secret key; nil
+// derives it from the node key.
+func (snapshot *StateSnapshot) OpenKeySignerWithBLS(secret, blsSecret []byte, faults faultpoint.Handler, sources *SourceOptions) (*FileSigner, error) {
 	if snapshot == nil || snapshot.src == nil {
 		return nil, ErrStateProfile
 	}
-	material, err := newSignerMaterial(snapshot.src.fs, faults, secret, snapshot.src.file)
+	material, err := newSignerMaterial(snapshot.src.fs, faults, secret, blsSecret, snapshot.src.file)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +146,7 @@ func newDomainSigner(options Options, secret []byte, file string) (*FileSigner, 
 	if fs == nil {
 		fs = fsys.OS{}
 	}
-	signer, err := newSignerMaterial(fs, options.Faults, secret, file)
+	signer, err := newSignerMaterial(fs, options.Faults, secret, options.BLSSecret, file)
 	if err != nil {
 		return nil, err
 	}

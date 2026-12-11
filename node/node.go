@@ -161,6 +161,9 @@ func New(cfg Config, d Deps) (*Node, error) {
 	if cfg.DataDir == "" {
 		return nil, fmt.Errorf("%w: DataDir is required", ErrConfig)
 	}
+	if cfg.BLSKeyFile != "" && cfg.KeyFile == "" && d.key == nil {
+		return nil, fmt.Errorf("%w: a BLS key file requires a node key", ErrConfig)
+	}
 	if _, native := d.Authority.(source.Native); native && !cfg.Standalone {
 		return nil, fmt.Errorf("%w: a native authority source runs only in standalone mode", ErrConfig)
 	}
@@ -445,6 +448,7 @@ func (n *Node) start(ctx context.Context) error {
 		if err := n.openSignerWithProfile(head, selectedKey, selectedSigner); err != nil {
 			return err
 		}
+		n.warnBLSKeyMismatch(cfg, head)
 	}
 	var self types.Address
 	if n.signer != nil {
@@ -967,15 +971,18 @@ func (n *Node) openSignerWithProfile(head *types.Header, key []byte, inspected *
 			return err
 		}
 	}
-	options := privval.Options{FS: n.fs, Faults: n.d.faults}
+	blsKey, err := n.loadBLSKey()
+	if err != nil {
+		return err
+	}
+	options := privval.Options{FS: n.fs, Faults: n.d.faults, BLSSecret: blsKey}
 	if rec := n.diagnostic; rec != nil {
 		o := n.d.Diagnostics
 		options.Sources = &privval.SourceOptions{Namespace: rec.CaptureRun(), Records: o.SignerRecords, Bytes: o.SignerBytes, Observe: rec.observeSigner}
 	}
 	var s *privval.FileSigner
-	var err error
 	if inspected != nil {
-		s, err = inspected.OpenKeySigner(key, options.Faults, options.Sources)
+		s, err = inspected.OpenKeySignerWithBLS(key, blsKey, options.Faults, options.Sources)
 	} else {
 		s, err = privval.NewKeySignerWithOptions(options, key, filepath.Join(dir, stateFile))
 	}

@@ -45,6 +45,12 @@ type Config struct {
 	// characters). Empty runs a node that never signs: it verifies headers
 	// but runs no consensus core.
 	KeyFile string
+	// BLSKeyFile is a file with the BLS secret key the node seals with, in 64
+	// hex characters. Empty derives the key from the node key
+	// (WBFT-CRYPTO-020). The key registered for the validator must be the
+	// public key of this one, or its seals do not verify. It requires a node
+	// key.
+	BLSKeyFile string
 	// TakeoverGuard sets the sign floor at head + 1 when the sign state is
 	// empty and the head is above genesis, so that a node that takes over
 	// a key without its sign record signs nothing at that height

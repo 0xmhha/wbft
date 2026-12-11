@@ -1333,6 +1333,23 @@ The transport frame rules, the outbound path and the reference receive outcomes
 are unchanged; the setting changes no header, message, WAL or journal encoding.
 
 
+### Separate BLS key file
+
+By default a node derives its BLS key from its node key (WBFT-CRYPTO-020), so
+one key holds the network identity, the validator address and the seal key.
+`node.Config.BLSKeyFile` names a file with a separate BLS secret key: 64 hex
+characters of the 32-byte big-endian key, followed by at most two newlines,
+as a node key file. A value that is zero or not below the group order is
+refused, and the file requires a node key. The node seals and signs its BLS
+randao reveals with that key and reports its public key in `wbft_nodeInfo`.
+Verification is unchanged: seals are checked against the key registered for
+the validator, so the file's public key must be the registered one. At start
+the node logs a warning when the validator set after its head registers
+another key for it; it does not refuse the start. To replace the key,
+register the new public key with validator governance, then restart the node
+with the new file just before the epoch that applies the registration. The
+option departs from WBFT-CRYPTO-020 and WBFT-SEC-030.
+
 ### Versioned BLS reveals
 
 `wbftRules.consensusRules.blsRandao=A` selects BLS reveals starting at the
