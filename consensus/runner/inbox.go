@@ -96,6 +96,13 @@ func (b *inbox) peer(a types.Address) *peerIn {
 // when the peer's queue is full and the message was dropped.
 func (b *inbox) Offer(in transport.Inbound) bool {
 	r := b.r
+	// A legacy frame is never decoded as a consensus message; with
+	// DropLegacyInbound it is dropped before the engine-stopped rule, the
+	// duplicate cache and the receive queue.
+	if in.Code == transport.CodeLegacy && r.cfg.Core.Improvements.Has(consensus.DropLegacyInbound) {
+		r.prefilter(in, nil, event.DropSilent, transport.ReasonLegacyCode, true)
+		return true
+	}
 	if !r.running.Load() {
 		sync := r.d.Synchronising != nil && r.d.Synchronising()
 		keepPeers := r.cfg.Core.Improvements.Has(consensus.KeepStoppedPeers)

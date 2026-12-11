@@ -547,3 +547,12 @@ func TestValidatorStartStopOverflowAndCheckpoint(t *testing.T) {
 		t.Fatal("explicit selection is not named")
 	}
 }
+
+func TestDropLegacyInboundRegistration(t *testing.T) {
+	if DropLegacyInbound != DeferValidatorStart+1 || !KnownImprovements().Has(DropLegacyInbound) || RestartSafety.Has(DropLegacyInbound) {
+		t.Fatal("selection changed existing defaults or bit order")
+	}
+	if k, ok := ParseImprovement("drop_legacy_inbound"); !ok || k != DropLegacyInbound {
+		t.Fatal("drop_legacy_inbound is not named")
+	}
+}
