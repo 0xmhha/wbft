@@ -37,7 +37,8 @@ import (
 
 // ValidatorsForVerifying returns the validator set V of the height of h (V0a)
 // and the set Vp of the height of its parent (V0b). Every failure of V0a is
-// ErrUnknownAncestor. For uint64(Number) >= 2 the parent is the last element
+// ErrUnknownAncestor, wrapping the lookup error when that is another error.
+// For uint64(Number) >= 2 the parent is the last element
 // of parents, or the stored header (ParentHash, uint64(Number) - 1); a missing
 // parent is ErrUnknownAncestor and other failures of V0b are returned as they
 // are. For lower numbers Vp is V.
@@ -57,7 +58,12 @@ func ValidatorsForVerifying(env *Env, h *types.Header, parents []*types.Header) 
 	}
 	v, err = env.validatorsAt(h.Number, h.ParentHash, parents)
 	if err != nil {
-		return nil, nil, stepErr("V0a", "ErrUnknownAncestor", ErrUnknownAncestor)
+		// Every failure is ErrUnknownAncestor; the lookup error stays
+		// reachable with errors.Is for diagnosis.
+		if !errors.Is(err, ErrUnknownAncestor) {
+			err = fmt.Errorf("%w: %w", ErrUnknownAncestor, err)
+		}
+		return nil, nil, stepErr("V0a", "ErrUnknownAncestor", err)
 	}
 	n := h.Number.RefLow64() //wbft:low64 HH-45
 	if n < 2 {
