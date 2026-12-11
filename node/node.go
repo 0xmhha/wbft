@@ -98,6 +98,7 @@ type Node struct {
 	walFsync     *metrics.Histogram // wbft_wal_fsync_seconds
 	refusals     *metrics.Counter   // wbft_privval_refusals_total
 	cacheMisses  *metrics.Counter   // wbft_authority_cache_misses_total
+	oversized    *metrics.Counter   // wbft_oversized_proposal_extras_total
 	valMetrics   *validatorMetrics  // wbft_validator_*
 	partDropped  *metrics.Counter   // wbft_participation_write_dropped_total
 	evDropped    *metrics.Counter   // wbft_events_dropped_total
@@ -207,6 +208,8 @@ func New(cfg Config, d Deps) (*Node, error) {
 	n.refusals = n.metrics.Counter("wbft_privval_refusals_total", "Signatures privval refused, sign floor skips included, by message code.", "code")
 	n.cacheMisses = n.metrics.Counter("wbft_authority_cache_misses_total",
 		"Authority snapshots of a parent missing from the cache, once per parent and verification, by context.", "context")
+	n.oversized = n.metrics.Counter("wbft_oversized_proposal_extras_total",
+		"Proposals whose header extra exceeds 100 KiB, by verification path.", "path")
 	n.valMetrics = newValidatorMetrics(n.metrics)
 	n.evDropped = n.metrics.Counter("wbft_events_dropped_total",
 		"Event records dropped because the event writer's queue was full; a dropped record in the stream stands for them.")
@@ -407,7 +410,7 @@ func (n *Node) start(ctx context.Context) error {
 	n.mu.Lock()
 	n.chainCfg = cfg
 	n.rej = rej
-	n.view = &chainView{a: n.d.App, cfg: cfg, snaps: n.snaps, now: n.clock.Now, rej: rej, log: n.log, misses: n.cacheMisses, emit: n.emit,
+	n.view = &chainView{a: n.d.App, cfg: cfg, snaps: n.snaps, now: n.clock.Now, rej: rej, log: n.log, misses: n.cacheMisses, oversized: n.oversized, oversizedLog: &heightLog{}, emit: n.emit,
 		futureTimeAllowance: n.coreImprovements.Has(consensus.UseFutureTimeAllowance), checkEpochInfoPresence: n.coreImprovements.Has(consensus.CheckEpochInfoPresence), observation: observation}
 	n.valMetrics.attach(n.d.App, n.view.ValidatorsAt, func(h types.Height) time.Duration {
 		return time.Duration(cfg.ConfigAt(h).BlockPeriodSeconds) * time.Second //nolint:gosec // seconds of a config
