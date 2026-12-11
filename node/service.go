@@ -179,7 +179,7 @@ func (s *service) OnNewHead(ev app.NewHead) {
 	if ev.Header == nil || !s.n.running() {
 		return
 	}
-	view, _, err := s.ready()
+	view, signer, err := s.ready()
 	if err != nil {
 		return
 	}
@@ -193,6 +193,7 @@ func (s *service) OnNewHead(ev app.NewHead) {
 	s.n.paths.put(hash, ev.Path)
 	s.n.emit(event.Record{Kind: event.NewHead, Fields: newHeadFields(ev.Header, hash, ev.Path.String())})
 	s.n.warnIrregularEpochInfo(ev.Header)
+	s.n.warnBLSKeyRegistration(ev.Header, signer)
 	// The application stores a block's snapshot before it announces the
 	// head (app-interface.md 8.3); otherwise the child's PRE-PREPARE finds
 	// no parent snapshot.
