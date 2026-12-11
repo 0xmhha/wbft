@@ -72,6 +72,7 @@ func TestRecords(t *testing.T) {
 		{Kind: event.Health, View: view, Fields: map[string]any{"what": "future_proposal_wait_exceeded", "h": view.Seq, "hash": hash, "proposal_origin": "preprepare", "wait_ns": "3000000000", "limit_ns": "2000000000"}},
 		{Kind: event.Health, View: view, Fields: map[string]any{"what": "future_proposal_wait_exceeded", "h": view.Seq, "hash": hash, "proposal_origin": "local_reproposal", "wait_ns": "5000000000", "limit_ns": "4000000000"}},
 		{Kind: event.Health, Fields: map[string]any{"what": "same_block_transitions", "reason": "2 transitions at block 6 retain their configured application order"}},
+		{Kind: event.Health, Fields: map[string]any{"what": "epoch_candidates_excluded", "h": view.Seq, "hash": hash, "addresses": []string{addr}, "reason": "no_bls_key"}},
 		{Kind: event.BuildHandover, View: view, Fields: map[string]any{"build_id": "build-1", "number": view.Seq, "wait_ns": "0", "parent": hash}},
 		{Kind: event.BuildStarted, View: view, Fields: map[string]any{"build_id": "build-1", "number": view.Seq}},
 		{Kind: event.BuildFinished, View: view, Fields: map[string]any{"build_id": "build-1", "number": view.Seq, "status": "submitted", "hash": hash}},

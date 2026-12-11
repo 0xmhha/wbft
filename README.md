@@ -107,7 +107,12 @@ simulation)** covers:
   head whose epoch information gives this validator a BLS key other than its
   own, or gives this node's BLS key to another validator. Validators
   that a new head's state blacklists stay in the validator set and cannot
-  propose; the node logs them as a warning when that set changes. Each new head's header gives the
+  propose; the node logs them as a warning when that set changes. The
+  candidates of a new epoch head that are not validators, which under the
+  current epoch rules are those without a BLS public key, are logged as a
+  warning, written as a HEALTH record (`epoch_candidates_excluded`, with
+  their `addresses` and the reason `no_bls_key`) and counted in
+  `wbft_epoch_excluded_candidates`, which the next epoch head resets. Each new head's header gives the
   per-validator series `wbft_validator_seals_total{validator, type}` and
   `wbft_validator_missed_proposals_total{validator}`, always under
   `validator="total"` and per address for a set of at most 64; the event

@@ -195,6 +195,7 @@ func (s *service) OnNewHead(ev app.NewHead) {
 	s.n.warnIrregularEpochInfo(ev.Header)
 	s.n.warnBLSKeyRegistration(ev.Header, signer)
 	s.n.warnBlacklistedScope(ev.Header, hash)
+	s.n.reportExcludedCandidates(ev.Header)
 	// The application stores a block's snapshot before it announces the
 	// head (app-interface.md 8.3); otherwise the child's PRE-PREPARE finds
 	// no parent snapshot.
