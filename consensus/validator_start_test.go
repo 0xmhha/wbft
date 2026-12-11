@@ -556,3 +556,12 @@ func TestDropLegacyInboundRegistration(t *testing.T) {
 		t.Fatal("drop_legacy_inbound is not named")
 	}
 }
+
+func TestPrevSealByParentHashRegistration(t *testing.T) {
+	if PrevSealByParentHash != DropLegacyInbound+1 || !KnownImprovements().Has(PrevSealByParentHash) || RestartSafety.Has(PrevSealByParentHash) {
+		t.Fatal("selection changed existing defaults or bit order")
+	}
+	if k, ok := ParseImprovement("prev_seal_by_parent_hash"); !ok || k != PrevSealByParentHash {
+		t.Fatal("prev_seal_by_parent_hash is not named")
+	}
+}

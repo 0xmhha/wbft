@@ -64,7 +64,8 @@ func (s *service) PrepareConsensusFields(ctx context.Context, h *types.Header) (
 	}
 	return header.PrepareProposal(view.env(""), h, header.ProposalInputs{Coinbase: signer.Address(),
 		Signer: randaoSigner{signer, view.cfg.ChainID, h.Number}, ExtraPrepared: ep, ExtraCommitted: ec,
-		ParentGasTip: snap.GasTip(), VerifyMergedPrevSeals: s.n.coreImprovements.Has(consensus.VerifyMergedPrevSeals)})
+		ParentGasTip: snap.GasTip(), VerifyMergedPrevSeals: s.n.coreImprovements.Has(consensus.VerifyMergedPrevSeals),
+		PrevSealByParentHash: s.n.coreImprovements.Has(consensus.PrevSealByParentHash)})
 }
 
 // snapshot returns the authority snapshot of a block from the cache or the

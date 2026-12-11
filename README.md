@@ -1321,6 +1321,13 @@ parent aggregate. It can be selected with or without `bind_prior_head`. See
 [verified previous seals](docs/verified-previous-seals.md) for historical
 validator binding, failure behavior and recorded replay scope.
 
+The default-off `prev_seal_by_parent_hash` option takes the previous seals of a
+new proposal from the parent found by `ParentHash` instead of the canonical
+header at the parent's number. On the canonical chain both give the same
+header; on a parent that is not canonical the option makes the previous seals
+match the parent that the header rule checks them against. It adds no seal
+verification and changes no block or signature format.
+
 ### Runner terminal queue closure
 
 `Runner.Close` stops admission through `Submit`, `NewHead` and `PeerConnected`,

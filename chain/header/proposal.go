@@ -61,7 +61,10 @@ type ProposalInputs struct {
 	// read, which fails the construction.
 	ParentGasTip *uint256.Int
 
-	// PrevSealByParentHash remains reserved and must be false.
+	// PrevSealByParentHash takes the previous-block seals from the parent
+	// found by ParentHash instead of the canonical header at Number - 1, so
+	// a proposal on a parent that is not canonical carries the seals the
+	// header rule checks against that parent.
 	PrevSealByParentHash bool
 	// VerifyMergedPrevSeals checks merged seals against the actual parent,
 	// its header round and its historical sealing set. A failed candidate
@@ -82,12 +85,13 @@ type ProposalInputs struct {
 // The parent is looked up by ParentHash at Number - 1, so a skeleton whose
 // ParentHash or Number does not follow a stored parent fails with
 // ErrUnknownAncestor.
+// With PrevSealByParentHash, previous seals use that exact parent.
 // With VerifyMergedPrevSeals, previous seals use that exact parent and are
 // checked against its historical sealing set before a header is returned.
 //
 // Spec: WBFT-HDR-042, WBFT-HDR-010, WBFT-HDR-011, WBFT-HDR-012, WBFT-HDR-013, WBFT-HDR-014, WBFT-HDR-016, WBFT-HDR-018, WBFT-HDR-020, WBFT-HDR-021, WBFT-HDR-030, WBFT-HDR-031, WBFT-HDR-032, WBFT-HDR-033, WBFT-HDR-040
 func PrepareProposal(env *Env, skeleton *types.Header, in ProposalInputs) (*types.Header, error) {
-	if in.PrevSealByParentHash || in.Allow32ByteVanity {
+	if in.Allow32ByteVanity {
 		return nil, ErrUnsupportedOption
 	}
 	if env.Config == nil || env.Chain == nil {
@@ -163,7 +167,7 @@ func PrepareProposal(env *Env, skeleton *types.Header, in ProposalInputs) (*type
 	fns := []func(*types.WBFTExtra) error{writeRandao}
 	if h.Number.CmpUint64(1) > 0 {
 		last := parent
-		if !in.VerifyMergedPrevSeals {
+		if !in.VerifyMergedPrevSeals && !in.PrevSealByParentHash {
 			last = env.Chain.HeaderByNumber(h.Number.RefLow64() - 1) //wbft:low64 HH-31
 		}
 		if last == nil {

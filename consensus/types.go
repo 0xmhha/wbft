@@ -246,6 +246,10 @@ const (
 	// a consensus message, so recording it would only make the same payload
 	// under its own code look like a duplicate.
 	DropLegacyInbound
+	// PrevSealByParentHash takes the previous-block seals of a new proposal
+	// from the parent found by hash instead of the canonical header at the
+	// parent's number.
+	PrevSealByParentHash
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -281,6 +285,7 @@ var improvementNames = [...]string{
 	CheckEpochInfoPresence:    "check_epoch_info_presence",
 	DeferValidatorStart:       "defer_validator_start",
 	DropLegacyInbound:         "drop_legacy_inbound",
+	PrevSealByParentHash:      "prev_seal_by_parent_hash",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.
