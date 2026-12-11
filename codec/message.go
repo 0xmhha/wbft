@@ -47,13 +47,20 @@ const (
 	CodeRoundChange Code = 0x15
 )
 
-// Decoding errors, one per code as the reference reports them. They are
-// informative: tests and vectors compare only that decoding failed.
+// Decoding errors, one per code. They are informative: tests and vectors
+// compare only that decoding failed. The reference reports a PREPARE failure
+// as a COMMIT failure; here each code names itself.
 var (
 	ErrUnknownCode             = errors.New("invalid message code")
 	ErrFailedDecodePreprepare  = errors.New("failed to decode PRE-PREPARE message")
-	ErrFailedDecodeCommit      = errors.New("failed to decode COMMIT message") // also PREPARE, as in the reference
+	ErrFailedDecodePrepare     = errors.New("failed to decode PREPARE message")
+	ErrFailedDecodeCommit      = errors.New("failed to decode COMMIT message")
 	ErrFailedDecodeRoundChange = errors.New("failed to decode ROUND-CHANGE message")
+
+	// ErrPreparedBlockDigestMismatch is wrapped together with
+	// ErrFailedDecodeRoundChange when the prepared block of a ROUND-CHANGE
+	// does not hash to its prepared digest.
+	ErrPreparedBlockDigestMismatch = errors.New("prepared block hash differs from the prepared digest")
 )
 
 // Message is a decoded consensus message. Which fields are used depends on
@@ -93,7 +100,13 @@ func DecodeMessage(code Code, payload []byte) (*Message, error) {
 			return nil, fmt.Errorf("%w: %v", ErrFailedDecodePreprepare, err)
 		}
 		return m, nil
-	case CodePrepare, CodeCommit:
+	case CodePrepare:
+		m, err := decodeVote(code, payload)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrFailedDecodePrepare, err)
+		}
+		return m, nil
+	case CodeCommit:
 		m, err := decodeVote(code, payload)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrFailedDecodeCommit, err)
@@ -102,7 +115,7 @@ func DecodeMessage(code Code, payload []byte) (*Message, error) {
 	case CodeRoundChange:
 		m, err := decodeRoundChange(payload)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrFailedDecodeRoundChange, err)
+			return nil, fmt.Errorf("%w: %w", ErrFailedDecodeRoundChange, err)
 		}
 		return m, nil
 	}
@@ -358,7 +371,7 @@ func decodeRoundChange(payload []byte) (*Message, error) {
 			return nil, err
 		}
 		if BlockHash(b.Header) != m.PreparedDigest {
-			return nil, errors.New("prepared block hash differs from the prepared digest")
+			return nil, ErrPreparedBlockDigestMismatch
 		}
 		m.PreparedBlock = b
 	}

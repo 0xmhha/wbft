@@ -88,7 +88,9 @@ func DecodeSignedEnvelopeWithDomain(code Code, payload []byte, domain *types.Rou
 		switch code {
 		case CodePreprepare:
 			return nil, fmt.Errorf("%w: %v", ErrFailedDecodePreprepare, err)
-		case CodePrepare, CodeCommit:
+		case CodePrepare:
+			return nil, fmt.Errorf("%w: %v", ErrFailedDecodePrepare, err)
+		case CodeCommit:
 			return nil, fmt.Errorf("%w: %v", ErrFailedDecodeCommit, err)
 		case CodeRoundChange:
 			return nil, fmt.Errorf("%w: %v", ErrFailedDecodeRoundChange, err)
