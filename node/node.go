@@ -66,6 +66,11 @@ type Node struct {
 	snaps            *source.Cache
 	svc              *service
 
+	// blackMu guards lastBlack, the blacklisted validators of the scope
+	// that warnBlacklistedScope last reported.
+	blackMu   sync.Mutex
+	lastBlack []types.Address
+
 	// ctl serialises Start and Stop; mu guards the fields below for short
 	// reads and is never held while the application is called.
 	ctl        sync.Mutex
