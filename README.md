@@ -94,8 +94,11 @@ simulation)** covers:
   by the recent cache (`wbft_send_suppressed_total`) and times the
   write-ahead log's fsyncs by method (`wbft_wal_fsync_seconds`, through
   `wal.Options.Now` and `Synced`), privval refusals by message code
-  (`runner.Deps.Refused`) and parent snapshots missing from the authority
-  cache by context (`preprepare`, `header_only`, `build`). A head announced
+  (`runner.Deps.Refused`), parent snapshots missing from the authority
+  cache by context (`preprepare`, `header_only`, `build`) and proposals
+  whose header extra exceeds 100 KiB by verification path
+  (`wbft_oversized_proposal_extras_total`, logged once per height; the
+  header rules set no bound, so they are verified as before). A head announced
   before its snapshot and a PRE-PREPARE whose parent snapshot is missing
   are also HEALTH records (`snapshot_missing_at_head`,
   `snapshot_missing_at_preprepare`). A new head whose epoch information

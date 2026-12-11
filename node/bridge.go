@@ -37,6 +37,12 @@ type chainView struct {
 	// misses counts the parent snapshots the header rules did not find
 	// (wbft_authority_cache_misses_total); nil counts nothing.
 	misses *metrics.Counter
+	// oversized counts the proposals whose header extra exceeds
+	// proposalExtraWarnBytes (wbft_oversized_proposal_extras_total) and
+	// oversizedLog logs the first of each height; nil counts or logs
+	// nothing.
+	oversized    *metrics.Counter
+	oversizedLog *heightLog
 	// emit writes a record to the node's event stream; nil drops it.
 	emit                   func(event.Record)
 	futureTimeAllowance    bool
@@ -111,7 +117,14 @@ func (c *chainView) ValidateRoundProposal(b *types.Block) (time.Duration, error)
 	return c.validateProposal(b, "local_reproposal")
 }
 
+// proposalExtraWarnBytes is the header extra size above which a proposal is
+// counted and logged. The header rules set no bound on the extra, and
+// adding one would change which proposals a node votes for, so the node
+// only reports such proposals.
+const proposalExtraWarnBytes = 100 << 10
+
 func (c *chainView) validateProposal(b *types.Block, path string) (time.Duration, error) {
+	c.observeExtraSize(b.Header, path)
 	d, err := header.VerifyProposal(c.env(path), b)
 	if errors.Is(err, header.ErrSnapshotMissing) && c.emit != nil {
 		// The core sends no PREPARE for it and does not wait
@@ -133,6 +146,43 @@ func (c *chainView) validateProposal(b *types.Block, path string) (time.Duration
 		}
 	}
 	return d, err
+}
+
+// observeExtraSize counts a proposal whose header extra exceeds
+// proposalExtraWarnBytes and logs the first one of each height. It changes
+// no verification result.
+func (c *chainView) observeExtraSize(h *types.Header, path string) {
+	if h == nil || len(h.Extra) <= proposalExtraWarnBytes {
+		return
+	}
+	if c.oversized != nil {
+		c.oversized.Inc(path)
+	}
+	if c.oversizedLog.first(h.Number) && c.log != nil {
+		c.log.Warn("proposal extra exceeds 100 KiB", "number", h.Number.String(), "size", len(h.Extra), "path", path)
+	}
+}
+
+// heightLog remembers the last height it was told, so that a log line is
+// written once per height. It is safe for concurrent use.
+type heightLog struct {
+	mu   sync.Mutex
+	last *types.Height
+}
+
+// first reports whether n differs from the height of the previous call; a
+// nil heightLog reports false.
+func (l *heightLog) first(n types.Height) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.last != nil && l.last.Cmp(n) == 0 {
+		return false
+	}
+	l.last = &n
+	return true
 }
 
 func (c *chainView) IsBadBlock(h types.Hash) bool { return c.a.IsBadBlock(h) }
