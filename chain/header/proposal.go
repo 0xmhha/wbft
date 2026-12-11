@@ -70,7 +70,9 @@ type ProposalInputs struct {
 	// its header round and its historical sealing set. A failed candidate
 	// falls back only to a verified original aggregate.
 	VerifyMergedPrevSeals bool
-	// Allow32ByteVanity remains reserved and must be false.
+	// Allow32ByteVanity takes a 32-byte builder extra that does not decode
+	// as WBFTExtra as the vanity of the new extra instead of failing. A
+	// 32-byte extra that decodes, and any longer extra, is still decoded.
 	Allow32ByteVanity bool
 }
 
@@ -91,9 +93,6 @@ type ProposalInputs struct {
 //
 // Spec: WBFT-HDR-042, WBFT-HDR-010, WBFT-HDR-011, WBFT-HDR-012, WBFT-HDR-013, WBFT-HDR-014, WBFT-HDR-016, WBFT-HDR-018, WBFT-HDR-020, WBFT-HDR-021, WBFT-HDR-030, WBFT-HDR-031, WBFT-HDR-032, WBFT-HDR-033, WBFT-HDR-040
 func PrepareProposal(env *Env, skeleton *types.Header, in ProposalInputs) (*types.Header, error) {
-	if in.Allow32ByteVanity {
-		return nil, ErrUnsupportedOption
-	}
 	if env.Config == nil || env.Chain == nil {
 		return nil, ErrMissingConfig
 	}
@@ -215,7 +214,7 @@ func PrepareProposal(env *Env, skeleton *types.Header, in ProposalInputs) (*type
 		}
 	}
 	fns = append(fns, writeGasTip)
-	x, err := applyExtra(h, fns...)
+	x, err := applyExtraWithOptions(h, in.Allow32ByteVanity, fns...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to write wbft extra: %w", err)
 	}

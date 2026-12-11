@@ -160,13 +160,19 @@ func TestPreviousSealVerifiedOriginalContext(t *testing.T) {
 	}
 }
 
-func TestPreviousSealVerifiedOtherReservedOptions(t *testing.T) {
+func TestPreviousSealVerifiedWithOtherOptions(t *testing.T) {
 	f := normalPreviousSealRounds(t)
+	skeleton, in := previousSealInputs(f, 2, nil, nil, true)
+	want, err := PrepareProposal(f.b.env(f.parent.Time), skeleton, in)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, parentByHash := range []bool{false, true} {
 		skeleton, in := previousSealInputs(f, 2, nil, nil, true)
 		in.PrevSealByParentHash, in.Allow32ByteVanity = parentByHash, true
-		if h, err := PrepareProposal(f.b.env(f.parent.Time), skeleton, in); h != nil || !errors.Is(err, ErrUnsupportedOption) {
-			t.Fatal("selected merge enabled another reserved option", h, err)
+		h, err := PrepareProposal(f.b.env(f.parent.Time), skeleton, in)
+		if err != nil || !bytes.Equal(h.Extra, want.Extra) {
+			t.Fatal("other proposal options changed a verified merge on the canonical parent", err)
 		}
 	}
 }

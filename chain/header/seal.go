@@ -34,22 +34,37 @@ import (
 
 // startExtra is getExtra: a builder extra shorter than 32 bytes becomes the
 // zero-padded vanity of a new, otherwise empty extra; a longer one is decoded
-// as a complete WBFTExtra.
+// as a complete WBFTExtra. With allow32ByteVanity, an extra of exactly 32
+// bytes that does not decode becomes the vanity of a new extra instead of an
+// error. fromVanity reports that the extra was built from a vanity.
 //
-// Spec: WBFT-HDR-016, WBFT-ENC-031
-func startExtra(h *types.Header) (*types.WBFTExtra, error) {
+// Spec: WBFT-HDR-016, WBFT-HDR-018, WBFT-ENC-031
+func startExtra(h *types.Header, allow32ByteVanity bool) (x *types.WBFTExtra, fromVanity bool, err error) {
 	if len(h.Extra) < types.ExtraVanity {
 		vanity := make([]byte, types.ExtraVanity)
 		copy(vanity, h.Extra)
-		return &types.WBFTExtra{VanityData: vanity, RandaoReveal: []byte{}}, nil
+		return &types.WBFTExtra{VanityData: vanity, RandaoReveal: []byte{}}, true, nil
 	}
-	return codec.DecodeConsensusExtra(h)
+	x, err = codec.DecodeConsensusExtra(h)
+	if err != nil && allow32ByteVanity && len(h.Extra) == types.ExtraVanity {
+		vanity := make([]byte, types.ExtraVanity)
+		copy(vanity, h.Extra)
+		return &types.WBFTExtra{VanityData: vanity, RandaoReveal: []byte{}}, true, nil
+	}
+	return x, false, err
 }
 
 // applyExtra starts the extra of h, applies fns in order and writes the
 // result back into h.
 func applyExtra(h *types.Header, fns ...func(*types.WBFTExtra) error) (*types.WBFTExtra, error) {
-	x, err := startExtra(h)
+	return applyExtraWithOptions(h, false, fns...)
+}
+
+// applyExtraWithOptions is applyExtra with the 32-byte vanity option of
+// startExtra. An extra built from a vanity is written as a new extra; a
+// decoded one keeps its outer encoding.
+func applyExtraWithOptions(h *types.Header, allow32ByteVanity bool, fns ...func(*types.WBFTExtra) error) (*types.WBFTExtra, error) {
+	x, fromVanity, err := startExtra(h, allow32ByteVanity)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +73,7 @@ func applyExtra(h *types.Header, fns ...func(*types.WBFTExtra) error) (*types.WB
 			return nil, err
 		}
 	}
-	if len(h.Extra) < types.ExtraVanity {
+	if fromVanity {
 		return x, codec.SetExtra(h, x)
 	}
 	return x, codec.SetConsensusExtra(h, x)
