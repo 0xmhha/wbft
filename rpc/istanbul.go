@@ -451,7 +451,9 @@ func sealJSON(seal *types.AggregatedSeal, vals []types.Address) map[string]any {
 	return map[string]any{"sealers": sealers, "signature": "0x" + hex.EncodeToString(seal.Signature)}
 }
 
-// epochJSON is the EpochInfo of istanbul_getWbftExtraInfo; nil for none.
+// epochJSON is the EpochInfo of istanbul_getWbftExtraInfo; nil for none. A
+// validator without a BLS key, in epoch information with fewer keys than
+// validators (which the header rules accept), gets a null key.
 func epochJSON(ei *types.EpochInfo) map[string]any {
 	if ei == nil {
 		return nil
@@ -462,8 +464,11 @@ func epochJSON(ei *types.EpochInfo) map[string]any {
 	}
 	vals := make([]map[string]any, 0, len(ei.Validators))
 	for i, k := range ei.Validators {
-		vals = append(vals, map[string]any{"index": fmt.Sprintf("0x%x", k), "addr": ei.Candidate(k).Hex(),
-			"bls": "0x" + hex.EncodeToString(ei.BLSPublicKeys[i])})
+		var bls any
+		if i < len(ei.BLSPublicKeys) {
+			bls = "0x" + hex.EncodeToString(ei.BLSPublicKeys[i])
+		}
+		vals = append(vals, map[string]any{"index": fmt.Sprintf("0x%x", k), "addr": ei.Candidate(k).Hex(), "bls": bls})
 	}
 	return map[string]any{"candidates": cands, "validators": vals}
 }
