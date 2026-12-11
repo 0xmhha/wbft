@@ -58,13 +58,17 @@ const (
 	CloseWriteError    = "write_error"
 	CloseShutdown      = "shutdown"
 	CloseOther         = "other"
+
+	// CloseInvalidSignatures: the peer sent too many frames whose signature
+	// cannot be recovered (the disconnect_invalid_signers option).
+	CloseInvalidSignatures = "invalid_signatures"
 )
 
 // CloseCause returns the cause a Disconnect reason names: the reason when
 // it is one of the Close causes, CloseOther otherwise.
 func CloseCause(reason string) string {
 	switch reason {
-	case CloseFrame, CloseEngineStopped, CloseQueueOverflow, CloseReplaced, CloseWriteError, CloseShutdown:
+	case CloseFrame, CloseEngineStopped, CloseQueueOverflow, CloseReplaced, CloseWriteError, CloseShutdown, CloseInvalidSignatures:
 		return reason
 	}
 	return CloseOther

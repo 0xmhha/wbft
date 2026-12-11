@@ -151,6 +151,12 @@ type Config struct {
 	// and 10 s), unless every peer overflows.
 	OverflowLimit  int
 	OverflowWindow time.Duration
+	// InvalidSignatureLimit is the number of frames of one peer whose
+	// signature cannot be recovered within InvalidSignatureWindow above
+	// which the peer is disconnected, with the improvement
+	// disconnect_invalid_signers only (defaults 32 and 60 s).
+	InvalidSignatureLimit  int
+	InvalidSignatureWindow time.Duration
 	// Workers is the number of receive-check workers (default GOMAXPROCS).
 	Workers int
 	// NextHeight is an opt-in next-sequence receive lane. It requires WAL
@@ -509,6 +515,12 @@ func New(cfg Config, d Deps) (*Runner, error) {
 	}
 	if cfg.OverflowWindow <= 0 {
 		cfg.OverflowWindow = 10 * time.Second
+	}
+	if cfg.InvalidSignatureLimit <= 0 {
+		cfg.InvalidSignatureLimit = 32
+	}
+	if cfg.InvalidSignatureWindow <= 0 {
+		cfg.InvalidSignatureWindow = 60 * time.Second
 	}
 	if cfg.Workers <= 0 {
 		cfg.Workers = runtime.GOMAXPROCS(0)

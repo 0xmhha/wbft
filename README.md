@@ -1319,6 +1319,26 @@ Normal signature and Stop/Start controls do not establish every remote lifecycle
 or complete-profile acceptance.
 
 
+### Disconnecting peers that send unrecoverable signatures
+
+`disconnect_invalid_signers` is a default-off local setting. By default a
+received message whose signature fails the receive checks is ignored and its
+peer stays connected (WBFT-NET-044), so any peer, validator or not, can make
+the node decode and recover signatures without limit. With the setting, a
+peer that sends more than 32 frames within 60 seconds whose signature cannot
+be recovered at all (`runner.Config.InvalidSignatureLimit` and
+`InvalidSignatureWindow`) is disconnected with the cause `invalid_signatures`
+and a HEALTH record `peer_inbound_disconnect` with that reason.
+
+Only an unrecoverable signature counts. It depends neither on the view nor on
+the validator set, and an honest peer relays only messages its core accepted,
+so an honest peer is never counted. Signers outside the validator set, frames
+that do not decode, messages outside the round window and a failure that the
+receive-failure cache answers do not count: they depend on the node's state or
+decoding rules, which an honest peer of another implementation may not share.
+The count of a peer is kept across a reconnect. Header, message and vote rules
+are unchanged; the setting departs from WBFT-NET-044.
+
 ### Dropping legacy frames on receipt
 
 `drop_legacy_inbound` is a default-off local setting. A received legacy `0x11`
