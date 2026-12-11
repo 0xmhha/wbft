@@ -100,7 +100,9 @@ simulation)** covers:
   are also HEALTH records (`snapshot_missing_at_head`,
   `snapshot_missing_at_preprepare`). A new head whose epoch information
   lists validator indexes outside its candidates or more BLS keys than
-  validators is logged as a warning; it is accepted as before. Each new head's header gives the
+  validators is logged as a warning; it is accepted as before. So is a new
+  head whose epoch information gives this validator a BLS key other than its
+  own, or gives this node's BLS key to another validator. Each new head's header gives the
   per-validator series `wbft_validator_seals_total{validator, type}` and
   `wbft_validator_missed_proposals_total{validator}`, always under
   `validator="total"` and per address for a set of at most 64; the event
