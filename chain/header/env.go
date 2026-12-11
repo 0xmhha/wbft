@@ -31,6 +31,11 @@ type Env struct {
 	// P5, H3, H5 .. H9, H13, H14). Nil skips them.
 	PartB PartB
 
+	// Checkpoint is a block the operator trusts. HeaderOnly verification
+	// refuses a header at its number with another hash; proposal
+	// verification ignores it, so votes are unchanged. Nil checks nothing.
+	Checkpoint *types.Checkpoint
+
 	// Snapshots gives the authority snapshot of an executed block (steps
 	// H15b and H21), including candidate input for an activated child epoch.
 	// Nil means no snapshot is available. A reader that also implements
