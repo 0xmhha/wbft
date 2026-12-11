@@ -385,14 +385,12 @@ func CheckGasTip(h *types.Header, parentGasTip *uint256.Int) error {
 	return compareGasTip(x, parentGasTip)
 }
 
+// compareGasTip expects x from the extra decoder, which never leaves the gas
+// tip absent (0x80 decodes to 0).
 func compareGasTip(x *types.WBFTExtra, want *uint256.Int) error {
 	w := want.ToBig()
-	if x.GasTip == nil || x.GasTip.Cmp(w) != 0 {
-		have := "<nil>"
-		if x.GasTip != nil {
-			have = x.GasTip.String()
-		}
-		return &GasTipMismatchError{Have: have, Want: w.String()}
+	if x.GasTip.Cmp(w) != 0 {
+		return &GasTipMismatchError{Have: x.GasTip.String(), Want: w.String()}
 	}
 	return nil
 }
