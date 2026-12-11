@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"strings"
 
 	"github.com/0xmhha/wbft/app"
 	"github.com/0xmhha/wbft/chain/validator"
@@ -73,9 +74,12 @@ type Config struct {
 	// module (wbft-stablenet's --log.vmodule patterns of single files);
 	// they are recorded with the settings in force (LOG_CONFIG unmapped).
 	LogUnmapped []string
-	// Improvements explicitly enables named local consensus behaviors in
-	// addition to restart safety. Empty preserves the existing defaults.
-	// Unknown or repeated names refuse construction.
+	// Improvements changes the node default set (consensus.NodeDefaults) of
+	// local consensus behaviors: a name enables a behavior, and a name with a
+	// leading '-' disables a default one. Empty keeps the defaults. Unknown
+	// or repeated names, a name given in both forms, disabling a
+	// restart-safety rule and disabling a behavior that is not a default
+	// refuse construction.
 	Improvements []string
 	// NextHeight enables the separate next-sequence receive lane with explicit
 	// limits. Nil preserves the original receiver. Its WAL profile requires a
@@ -161,6 +165,40 @@ var (
 	// ErrStartRefused reports a start-up check that refuses to start.
 	ErrStartRefused = errors.New("node: start refused")
 )
+
+// resolveImprovements applies the configured names to the default set. A
+// name enables its behavior; a name with a leading '-' disables a member of
+// the default set other than a restart-safety rule. Each behavior may be
+// named once.
+func resolveImprovements(names []string, defaults consensus.ImprovementSet) (consensus.ImprovementSet, error) {
+	set := defaults
+	disabled := map[string]bool{}
+	for _, entry := range names {
+		name, disable := strings.CutPrefix(entry, "-")
+		i, ok := consensus.ParseImprovement(name)
+		if !ok {
+			return 0, fmt.Errorf("%w: unknown or repeated consensus improvement %q", ErrConfig, entry)
+		}
+		if was, seen := disabled[name]; seen {
+			if was == disable {
+				return 0, fmt.Errorf("%w: unknown or repeated consensus improvement %q", ErrConfig, entry)
+			}
+			return 0, fmt.Errorf("%w: improvement %q is both enabled and disabled", ErrConfig, name)
+		}
+		disabled[name] = disable
+		switch {
+		case !disable:
+			set = set.With(i)
+		case consensus.RestartSafety.Has(i):
+			return 0, fmt.Errorf("%w: restart-safety rule %q cannot be disabled", ErrConfig, name)
+		case !defaults.Has(i):
+			return 0, fmt.Errorf("%w: improvement %q is not enabled by default", ErrConfig, name)
+		default:
+			set = set.Without(i)
+		}
+	}
+	return set, nil
+}
 
 func refuse(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrStartRefused, fmt.Sprintf(format, args...))

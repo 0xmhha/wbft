@@ -259,6 +259,11 @@ const (
 // run with it; conformance vectors run with the empty set.
 var RestartSafety = ImprovementSet(0).With(OneRound0Proposal).With(BadBlockReleaseMark)
 
+// NodeDefaults is the set a node enables without configuration. A node
+// configuration may disable its members other than the restart-safety rules.
+// Conformance vectors and the simulator's default node use RestartSafety.
+var NodeDefaults = RestartSafety
+
 // improvementNames are the names a node reports for its improvements
 // (NODE_START, wbft_nodeInfo).
 var improvementNames = [...]string{
@@ -334,6 +339,9 @@ func (s ImprovementSet) Has(i Improvement) bool { return s&(1<<i) != 0 }
 
 // With returns the set with i added.
 func (s ImprovementSet) With(i Improvement) ImprovementSet { return s | 1<<i }
+
+// Without returns the set with i removed.
+func (s ImprovementSet) Without(i Improvement) ImprovementSet { return s &^ (1 << i) }
 
 // Options configure a core. They are fixed for the life of the State.
 type Options struct {
