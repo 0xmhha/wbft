@@ -40,6 +40,7 @@ import (
 	"github.com/0xmhha/wbft/internal/buildmeta"
 	"github.com/0xmhha/wbft/internal/fsys"
 	"github.com/0xmhha/wbft/observe/journal"
+	"github.com/0xmhha/wbft/types"
 )
 
 // Protocol is the protocol name of the standard input mode.
@@ -284,6 +285,8 @@ func serve(in io.Reader, out io.Writer) error {
 					code = "input_gap"
 				} else if errors.Is(err, stepdriver.ErrTraceWarmupUnavailable) {
 					code = "warmup_unavailable"
+				} else if unsupportedProfile(err) {
+					code = "unsupported_profile"
 				} else if errors.Is(err, stepdriver.ErrTraceEnvAmbiguous) {
 					code = "env_ambiguous"
 				} else if errors.Is(err, stepdriver.ErrTraceEnvSource) {
@@ -320,6 +323,13 @@ func serve(in io.Reader, out io.Writer) error {
 		}
 	}
 	return sc.Err()
+}
+
+// unsupportedProfile reports a journal that declares a source profile this
+// core does not read, such as a later round-change domain description or
+// signer source version. It is not a malformed source of a supported profile.
+func unsupportedProfile(err error) bool {
+	return errors.Is(err, stepdriver.ErrUnsupported) || errors.Is(err, journal.ErrDomainSourceUnsupported) || errors.Is(err, journal.ErrSignerSourceUnsupported) || errors.Is(err, types.ErrRoundChangeDomainVersion)
 }
 
 func loadSchedule(path string) (*stepdriver.TraceSchedule, error) {
