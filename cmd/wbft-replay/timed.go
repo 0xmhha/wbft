@@ -126,6 +126,8 @@ func timedRequest(req request, send func(any) error) error {
 	if err != nil {
 		code := "replay_error"
 		switch {
+		case unsupportedProfile(err):
+			code = "unsupported_profile"
 		case errors.Is(err, stepdriver.ErrTraceSigningUnavailable):
 			code = "signing_unavailable"
 		case errors.Is(err, stepdriver.ErrTraceTiming):
