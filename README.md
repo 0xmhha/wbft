@@ -1238,6 +1238,20 @@ Normal signature and Stop/Start controls do not establish every remote lifecycle
 or complete-profile acceptance.
 
 
+### Dropping legacy frames on receipt
+
+`drop_legacy_inbound` is a default-off local setting. A received legacy `0x11`
+frame is never decoded as a consensus message, yet by default its unwrapped
+payload is recorded in the known cache, so the same payload arriving later
+under its own code is dropped as a duplicate. With the setting, the runner
+drops a `0x11` frame on receipt with `DROP_SILENT` and reason `legacy_code`,
+before the engine-stopped rule, the known cache and the receive queue. Codes
+`0x12` to `0x15` are unaffected.
+
+The transport frame rules, the outbound path and the reference receive outcomes
+are unchanged; the setting changes no header, message, WAL or journal encoding.
+
+
 ### Versioned BLS reveals
 
 `wbftRules.consensusRules.blsRandao=A` selects BLS reveals starting at the

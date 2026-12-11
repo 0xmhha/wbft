@@ -67,6 +67,9 @@ const (
 	ReasonLegacyDecode = "legacy_decode"
 	ReasonEmpty        = "empty_payload"
 	ReasonEngineStop   = "engine_stopped"
+	// ReasonLegacyCode is the reason of a legacy 0x11 frame that the
+	// consensus runner drops on receipt (improvement drop_legacy_inbound).
+	ReasonLegacyCode = "legacy_code"
 )
 
 // IsConsensusCode reports whether code is one of the codes the consensus

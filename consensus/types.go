@@ -241,6 +241,11 @@ const (
 	// DeferValidatorStart waits for the next-height validator set instead of
 	// adopting an empty set when the lookup is unavailable.
 	DeferValidatorStart
+	// DropLegacyInbound drops a received legacy 0x11 frame before the
+	// duplicate cache and the receive queue. Its payload is never decoded as
+	// a consensus message, so recording it would only make the same payload
+	// under its own code look like a duplicate.
+	DropLegacyInbound
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -275,6 +280,7 @@ var improvementNames = [...]string{
 	VerifyMergedPrevSeals:     "verify_merged_prev_seals",
 	CheckEpochInfoPresence:    "check_epoch_info_presence",
 	DeferValidatorStart:       "defer_validator_start",
+	DropLegacyInbound:         "drop_legacy_inbound",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.
