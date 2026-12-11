@@ -69,10 +69,13 @@ func NewSet(addrs []types.Address, keys [][]byte, policy types.ProposerPolicy) (
 
 // NewSetFromEpochInfo builds the set (candidates[validators[i]].addr,
 // bls_public_keys[i]) for i in the order of ei.Validators. An index outside
-// the candidates maps to the zero address.
+// the candidates maps to the zero address. A nil ei is ErrEpochInfoNil.
 //
 // Spec: WBFT-TYPE-021, WBFT-VAL-007
 func NewSetFromEpochInfo(ei *types.EpochInfo, policy types.ProposerPolicy) (*Set, error) {
+	if ei == nil {
+		return nil, ErrEpochInfoNil
+	}
 	return NewSet(ei.ValidatorAddresses(), ei.BLSPublicKeys, policy)
 }
 
