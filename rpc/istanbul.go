@@ -158,11 +158,16 @@ func (s *IstanbulService) header(number *BlockNumber) *types.Header {
 
 // validators is validators_at of a header: its address list.
 func (s *IstanbulService) validators(h *types.Header) ([]types.Address, error) {
-	cfg := s.b.ChainConfig()
+	return validatorsOf(s.b, h)
+}
+
+// validatorsOf is validators_at of a header: its address list.
+func validatorsOf(b Backend, h *types.Header) ([]types.Address, error) {
+	cfg := b.ChainConfig()
 	if cfg == nil {
 		return nil, ErrNoConfig
 	}
-	vs, err := validator.ValidatorsAt(s.b.Chain(), cfg, h.Number, h.ParentHash, nil)
+	vs, err := validator.ValidatorsAt(b.Chain(), cfg, h.Number, h.ParentHash, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -172,18 +177,24 @@ func (s *IstanbulService) validators(h *types.Header) ([]types.Address, error) {
 // forVerifying is the reference's GetValidatorsForVerifying: the set of h
 // and the set of its parent (the same set for heights 0 and 1).
 func (s *IstanbulService) forVerifying(h *types.Header) (cur, prev []types.Address, err error) {
-	if cur, err = s.validators(h); err != nil {
+	return verifyingSets(s.b, h)
+}
+
+// verifyingSets is the set of h and the set of its parent (the same set
+// for heights 0 and 1).
+func verifyingSets(b Backend, h *types.Header) (cur, prev []types.Address, err error) {
+	if cur, err = validatorsOf(b, h); err != nil {
 		return nil, nil, errUnknownAnc
 	}
 	n := h.Number.RefLow64() //wbft:low64 HH-20
 	if n < 2 {
 		return cur, cur, nil
 	}
-	parent := s.b.Chain().Header(h.ParentHash, n-1)
+	parent := b.Chain().Header(h.ParentHash, n-1)
 	if parent == nil {
 		return nil, nil, errUnknownAnc
 	}
-	if prev, err = s.validators(parent); err != nil {
+	if prev, err = validatorsOf(b, parent); err != nil {
 		return nil, nil, err
 	}
 	return cur, prev, nil
@@ -213,15 +224,25 @@ func (s *IstanbulService) GetCommitSignersFromBlockByHash(hash types.Hash) (*Blo
 // commitSigners is the author (the coinbase, SNET-RPC-012) and the committed
 // sealers in the EpochInfo that governs h (SNET-RPC-011).
 func (s *IstanbulService) commitSigners(h *types.Header) (*BlockSigners, error) {
+	signers, err := committedSigners(s.b, h)
+	if err != nil {
+		return nil, err
+	}
+	return &BlockSigners{Number: h.Number.RefLow64(), Hash: codec.BlockHash(h), Author: h.Coinbase, Committers: signers}, nil //wbft:low64 HH-20
+}
+
+// committedSigners is the committed sealers of h in the EpochInfo that
+// governs h.
+func committedSigners(b Backend, h *types.Header) ([]types.Address, error) {
 	x, err := codec.DecodeConsensusExtra(h)
 	if err != nil {
 		return nil, err
 	}
-	cfg := s.b.ChainConfig()
+	cfg := b.ChainConfig()
 	if cfg == nil {
 		return nil, ErrNoConfig
 	}
-	_, ei, err := validator.GoverningEpochInfo(s.b.Chain(), cfg, h, nil)
+	_, ei, err := validator.GoverningEpochInfo(b.Chain(), cfg, h, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +261,7 @@ func (s *IstanbulService) commitSigners(h *types.Header) (*BlockSigners, error) 
 		}
 		signers[i] = v
 	}
-	return &BlockSigners{Number: h.Number.RefLow64(), Hash: codec.BlockHash(h), Author: h.Coinbase, Committers: signers}, nil //wbft:low64 HH-20
+	return signers, nil
 }
 
 // GetValidators is istanbul_getValidators: validators_at(number) (SNET-RPC-013).

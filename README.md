@@ -511,6 +511,36 @@ bin/wbft-replay -journal node.tar -chain <chain.rlp>
 bin/wbft-journal export --dir <data dir>/journal --out <dir> --format r01 --from 100 --to 200
 ```
 
+## Chain queries
+
+The `istanbul` namespace keeps the eight methods of the reference with its
+inputs, result forms and error texts, so that existing tools read a `wbft`
+node alike. The `wbft` namespace answers the same questions in its own form:
+
+| Method | Result |
+|---|---|
+| `wbft_commitSigners(block)` | `{number, hash, author, committers}` of the block's committed seal |
+| `wbft_validators(block)` | validators_at of the block |
+| `wbft_isValidator(block, address?)` | whether the address, by default the node's, is in that set |
+| `wbft_extraInfo(block)` | the consensus fields of the block's extra, with its number and hash |
+
+`block` is `"latest"`, `"finalized"` or `"safe"` (all three name the head:
+a block is final once it is in the chain, since its header carries its
+committed seal), `"earliest"`, a block number as a QUANTITY or a decimal, a
+block hash, or an object `{"blockNumber": n}` or `{"blockHash": h}`.
+`"pending"` is refused.
+
+| | `istanbul` | `wbft` |
+|---|---|---|
+| Tags | only `latest` names a block; `pending`, `finalized` and `safe` read as no block; `istanbul_getWbftExtraInfo` reads `latest` as no block | every tag but `pending` names a block |
+| Block numbers | at most 2^63 - 1 | any size; a number above 2^64 - 1 names no block |
+| Numbers in results | a JSON number in the signers, the gas tip in decimal | QUANTITY |
+| Addresses | sealers of the extra info checksummed | lowercase |
+| Signers result | no JSON field names (`Number`, `Hash`, ...) | `number`, `hash`, `author`, `committers` |
+| A set that cannot be derived | `istanbul_isValidator` answers `false` | an error |
+| Sealer indexes without a validator | left out | listed in `invalidSealers` |
+| Epoch information | `{candidates: [{addr, diligence}], validators: [{index, addr, bls}]}` | `{candidates: [{address, diligence}], validators: [{index, address, blsPublicKey}], blsKeysMissing}` |
+
 ## Testnet header scan
 
 `tools/headerscan` checks the headers of a running StableNet network with

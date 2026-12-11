@@ -111,3 +111,97 @@ func TestIstanbul(t *testing.T) {
 		fail(m, `[]`, -32601, "method not found")
 	}
 }
+
+// TestWbftChainQueries checks the wbft chain queries next to the istanbul
+// namespace on one validator: block references by tag, number, hash and
+// object, QUANTITY numbers, lowercase addresses, errors where the istanbul
+// methods answer false or an empty result, and the unchanged istanbul
+// results.
+func TestWbftChainQueries(t *testing.T) {
+	key := testKey(0)
+	cj, g := testGenesis(t, key)
+	a := newTestApp(cj, g)
+	n := startNode(t, a, fsys.NewMem(), key, false, nil)
+	defer stop(t, n)
+	a.waitHead(t, 3, 20*time.Second)
+	srv := httptest.NewServer(rpc.Handler(n.APIs()))
+	defer srv.Close()
+	type reply struct {
+		Result json.RawMessage
+		Error  *struct {
+			Code    int
+			Message string
+		}
+	}
+	call := func(method, params string) reply {
+		t.Helper()
+		resp, err := http.Post(srv.URL, "application/json",
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":`+params+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var r reply
+		if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	ok := func(method, params, want string) {
+		t.Helper()
+		if r := call(method, params); r.Error != nil || string(r.Result) != want {
+			t.Errorf("%s%s = %s %+v, want %s", method, params, r.Result, r.Error, want)
+		}
+	}
+	fail := func(method, params string, msg string) {
+		t.Helper()
+		if r := call(method, params); r.Error == nil || !strings.Contains(r.Error.Message, msg) {
+			t.Errorf("%s%s = %s %+v, want an error with %q", method, params, r.Result, r.Error, msg)
+		}
+	}
+	self := strings.ToLower(n.Address().Hex())
+	h1 := a.HeaderByNumber(1)
+	hash1 := strings.ToLower(codec.BlockHash(h1).Hex())
+	v1Before := call("istanbul_getCommitSignersFromBlock", `["0x1"]`)
+
+	signers := `{"number":"0x1","hash":"` + hash1 + `","author":"` + strings.ToLower(h1.Coinbase.Hex()) + `","committers":["` + self + `"]}`
+	ok("wbft_commitSigners", `["0x1"]`, signers)
+	ok("wbft_commitSigners", `["1"]`, signers)
+	ok("wbft_commitSigners", `["`+hash1+`"]`, signers)
+	ok("wbft_commitSigners", `[{"blockHash":"`+hash1+`"}]`, signers)
+	ok("wbft_commitSigners", `[{"blockNumber":"0x1"}]`, signers)
+	fail("wbft_commitSigners", `["0x0"]`, "zero seals")
+	fail("wbft_commitSigners", `["pending"]`, "no pending block")
+	fail("wbft_commitSigners", `["0x3e8"]`, "block not found")
+	fail("wbft_commitSigners", `["0x10000000000000001"]`, "block not found")
+
+	for _, tag := range []string{"latest", "finalized", "safe"} {
+		ok("wbft_validators", `["`+tag+`"]`, `["`+self+`"]`)
+	}
+	ok("wbft_validators", `["earliest"]`, `["`+self+`"]`)
+	ok("wbft_isValidator", `["latest"]`, `true`)
+	ok("wbft_isValidator", `["latest","`+self+`"]`, `true`)
+	ok("wbft_isValidator", `["latest","0x00000000000000000000000000000000000000aa"]`, `false`)
+	fail("wbft_isValidator", `["0x3e8"]`, "block not found") // istanbul_isValidator answers false
+
+	r := call("wbft_extraInfo", `["latest"]`)
+	var x map[string]any
+	if r.Error != nil || json.Unmarshal(r.Result, &x) != nil {
+		t.Fatalf("extra of the head: %s %+v", r.Result, r.Error)
+	}
+	cs, _ := x["committedSeal"].(map[string]any)
+	if gasTip, _ := x["gasTip"].(string); !strings.HasPrefix(gasTip, "0x") || x["round"] != "0x0" || cs == nil ||
+		cs["sealers"].([]any)[0] != self || len(cs["invalidSealers"].([]any)) != 0 || x["epochInfo"] != nil {
+		t.Errorf("extra of the head: %s", r.Result)
+	}
+	r = call("wbft_extraInfo", `["earliest"]`)
+	if r.Error != nil || !strings.Contains(string(r.Result), `"epochInfo":{"candidates":[{"address":"`+self+`","diligence":"0x`) ||
+		!strings.Contains(string(r.Result), `"validators":[{"index":"0x0","address":"`+self+`","blsPublicKey":"0x`) ||
+		!strings.Contains(string(r.Result), `"blsKeysMissing":"0x0"`) {
+		t.Errorf("extra of the genesis: %s %+v", r.Result, r.Error)
+	}
+
+	if v1After := call("istanbul_getCommitSignersFromBlock", `["0x1"]`); string(v1After.Result) != string(v1Before.Result) {
+		t.Errorf("istanbul result changed: %s, then %s", v1Before.Result, v1After.Result)
+	}
+}

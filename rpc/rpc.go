@@ -119,7 +119,9 @@ func APIs(b Backend) []API {
 
 // Service is the wbft namespace: wbft_nodeInfo, wbft_consensusState,
 // wbft_peers, wbft_configAt, wbft_evidence, wbft_rejections,
-// wbft_headerCopy, wbft_events and wbft_logLevels. It is read-only.
+// wbft_headerCopy, wbft_events, wbft_logLevels and the chain queries
+// wbft_commitSigners, wbft_validators, wbft_isValidator and wbft_extraInfo.
+// It is read-only.
 type Service struct{ b Backend }
 
 // NodeInfo is wbft_nodeInfo.
