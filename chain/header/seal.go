@@ -23,6 +23,8 @@
 package header
 
 import (
+	"fmt"
+
 	"github.com/0xmhha/wbft/chain/validator"
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/crypto/bls"
@@ -177,7 +179,12 @@ func VerifyAggregatedSeal(vs *validator.Set, h *types.Header, round uint32, agg 
 		}
 		keys = append(keys, m.BLSPublicKey)
 	}
-	msg := codec.SealData(h, round, t)
+	// Spec: WBFT-CRYPTO-044 (the constant seal data of an undecodable extra
+	// is never a seal target)
+	msg, err := codec.SealDataChecked(h, round, t)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidExtraDataFormat, err)
+	}
 	apk, err := bls.AggregatePublicKeys(keys)
 	if err != nil {
 		return err

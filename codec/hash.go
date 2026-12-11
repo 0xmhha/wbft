@@ -16,10 +16,13 @@ var absentHeaderHash = keccak.Sum256(rlp.EmptyList)
 // FilteredHeader returns a copy of h whose Extra is the re-encoding of its
 // decoded WBFTExtra without PreparedSeal and CommittedSeal and with Round
 // replaced by round. Every other field is kept. It fails when the extra does
-// not decode.
+// not decode or h is nil.
 //
 // Spec: WBFT-ENC-080, WBFT-ENC-090
 func FilteredHeader(h *types.Header, round uint32) (*types.Header, error) {
+	if h == nil {
+		return nil, ErrInvalidExtraDataFormat
+	}
 	x, envelope, err := consensusParts(h.Extra)
 	if err != nil {
 		return nil, err
@@ -37,19 +40,33 @@ func FilteredHeader(h *types.Header, round uint32) (*types.Header, error) {
 
 // HashWithRound is keccak256(rlp(FilteredHeader(h, round))), or
 // keccak256(0xc0) when the extra does not decode. It does not depend on
-// Difficulty.
+// Difficulty. The fallback value is never a seal target; signing and seal
+// verification use HashWithRoundChecked or SealDataChecked.
 //
 // Spec: WBFT-ENC-081
 func HashWithRound(h *types.Header, round uint32) types.Hash {
-	fh, err := FilteredHeader(h, round)
+	hr, err := HashWithRoundChecked(h, round)
 	if err != nil {
 		return absentHeaderHash
+	}
+	return hr
+}
+
+// HashWithRoundChecked is HashWithRound without the fallback: it fails when
+// h is nil, its extra does not decode, or the filtered header does not
+// encode.
+//
+// Spec: WBFT-ENC-081
+func HashWithRoundChecked(h *types.Header, round uint32) (types.Hash, error) {
+	fh, err := FilteredHeader(h, round)
+	if err != nil {
+		return types.Hash{}, err
 	}
 	b, err := EncodeHeader(fh)
 	if err != nil {
-		return absentHeaderHash
+		return types.Hash{}, err
 	}
-	return keccak.Sum256(b)
+	return keccak.Sum256(b), nil
 }
 
 // HeaderHash is keccak256(rlp(h)), the Ethereum header hash.
@@ -88,6 +105,19 @@ func BlockHash(h *types.Header) types.Hash {
 func SealData(h *types.Header, round uint32, t types.SealType) []byte {
 	hr := HashWithRound(h, round)
 	return keccak.Sum256Bytes(hr[:], []byte{byte(t)})
+}
+
+// SealDataChecked is SealData for signing and seal verification: it fails
+// where HashWithRoundChecked fails instead of returning the constant seal
+// data of an undecodable extra.
+//
+// Spec: WBFT-CRYPTO-044
+func SealDataChecked(h *types.Header, round uint32, t types.SealType) ([]byte, error) {
+	hr, err := HashWithRoundChecked(h, round)
+	if err != nil {
+		return nil, err
+	}
+	return keccak.Sum256Bytes(hr[:], []byte{byte(t)}), nil
 }
 
 // RandaoData is randao_data(chainID, number) = keccak256(be_min(chainID) ||
