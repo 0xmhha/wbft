@@ -42,6 +42,10 @@ type peerIn struct {
 	bytes int64
 	ready []slotKey
 	drops []time.Duration
+	// invalid holds the receive times of the peer's frames whose signature
+	// could not be recovered (disconnect_invalid_signers). It outlives a
+	// disconnect, so a peer that reconnects at once is not counted afresh.
+	invalid []time.Duration
 }
 
 type slotKey struct {
@@ -222,6 +226,34 @@ func (b *inbox) overflow(a types.Address, now time.Duration) {
 	}
 }
 
+// invalidSignature counts a frame of peer a whose signature could not be
+// recovered and disconnects the peer when it sent more than the limit
+// within the window (disconnect_invalid_signers). Only an unrecoverable
+// signature counts: it does not depend on the view, the validator set or
+// the decoding rules, and an honest peer relays only messages that its
+// core accepted, so an honest peer is never counted.
+func (b *inbox) invalidSignature(a types.Address, now time.Duration) {
+	r := b.r
+	b.mu.Lock()
+	p := b.peer(a)
+	p.invalid = append(p.invalid, now)
+	for len(p.invalid) > 0 && now-p.invalid[0] > r.cfg.InvalidSignatureWindow {
+		p.invalid = p.invalid[1:]
+	}
+	disconnect := len(p.invalid) > r.cfg.InvalidSignatureLimit
+	if disconnect {
+		p.invalid = nil
+	}
+	b.mu.Unlock()
+	if !disconnect {
+		return
+	}
+	r.emit(event.Record{Kind: event.Health, Fields: map[string]any{"what": "peer_inbound_disconnect", "peer": hexAddr(a), "reason": transport.CloseInvalidSignatures}}, nil)
+	if r.d.Net != nil {
+		r.d.Net.Disconnect(a, transport.CloseInvalidSignatures)
+	}
+}
+
 func hexAddr(a types.Address) string { return "0x" + hex.EncodeToString(a[:]) }
 
 // clear drops every queued message and slot.
@@ -372,6 +404,11 @@ func (b *inbox) check(entry inboxEntry) {
 		}
 		b.rejectedSource(entry, reason, snapshotSource)
 		r.prefilter(in, nil, event.Ignore, reason, false)
+		// The failure class, not the reason, tells an unrecoverable
+		// signature: the reason "signature" also covers decoding failures.
+		if failure == consensus.RecoverySignature && r.cfg.Core.Improvements.Has(consensus.DisconnectInvalidSigners) {
+			b.invalidSignature(in.Peer, r.d.Clock.Mono())
+		}
 		return
 	}
 	if snap != nil && snap.Running && outsideWindow(snap, code, v.Msg.View) {

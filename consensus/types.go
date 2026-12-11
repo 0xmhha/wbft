@@ -258,6 +258,10 @@ const (
 	// round timeout, so the retry timer repeats the ROUND-CHANGE of the new
 	// round. AdvanceOnCommitFailure covers only a failed import.
 	AdvanceOnCommitHeaderFailure
+	// DisconnectInvalidSigners disconnects a peer that sent more than a limit
+	// of frames whose signature cannot be recovered within a window. It
+	// departs from WBFT-NET-044, which keeps such a peer connected.
+	DisconnectInvalidSigners
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -302,6 +306,7 @@ var improvementNames = [...]string{
 	Allow32ByteVanity:         "allow_32_byte_vanity",
 
 	AdvanceOnCommitHeaderFailure: "advance_on_commit_header_failure",
+	DisconnectInvalidSigners:     "disconnect_invalid_signers",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.
