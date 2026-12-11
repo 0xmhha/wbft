@@ -1105,6 +1105,29 @@ preserve their original bytes. Readers must support the additional record kind
 and export metadata before consuming sync-enabled journals. Consensus inputs,
 WAL records, application sync state messages and wire payloads are unchanged.
 
+### Pausing the core during a resynchronisation
+
+By default the node stops its core only while its first synchronisation runs
+(SNET-SYNC-030); a validator that falls behind later keeps running rounds at
+its old height and sends ROUND-CHANGEs for heights the network already
+decided while the application catches up. `pause_on_resync` is a default-off
+local setting that also stops the core during a later synchronisation, when
+the application reports a gap (`app.SyncState.Gap`, `GapKnown`: how many
+blocks the synchronisation's peer claimed to be ahead) of at least
+`node.Config.ResyncPauseMinGap` blocks (default 32). The core starts again
+when the synchronisation ends, or when the head has not advanced for
+`ResyncPauseMaxStall` (default 30 s); the claimed gap is not verified, so the
+stall limit bounds a pause that a false claim causes, and that
+synchronisation does not stop the core again. An application that does not
+report a gap is never paused.
+
+With the setting the node declares `Core.SyncTrace = 2`. Its sync records add
+the reported gap and, for its own controls, the reason (`resync_gap` for a
+pause, `resync_stall` for a start after a stall) and the limits in force, as
+optional trailing RLP fields; without the setting the records keep their
+original bytes. Validity and votes are unchanged. Several validators pausing
+at once can delay progress, which is why the setting is off by default.
+
 
 ### Epoch information before voting
 

@@ -135,3 +135,53 @@ func TestOriginalSegmentWithoutSyncMetadataRoundTrips(t *testing.T) {
 		t.Fatalf("new segment metadata missing: %v", err)
 	}
 }
+
+// Records of the pause_on_resync improvement carry the reported gap and the
+// reason and limits of a control after the original fields; a record
+// without them keeps the original bytes, and an unknown reason or a
+// non-boolean GapKnown is refused.
+func TestSyncResyncFieldsRoundTrip(t *testing.T) {
+	plain := &SyncRec{Stage: "processed", Request: 1, Operation: 1, Action: "none", Mono: 1}
+	original, err := rlp.Encode(&struct {
+		Format, JSeq, Request, Operation uint64
+		Stage                            string
+		Syncing, Success                 uint64
+		FirstBefore, FirstAfter          uint64
+		RunningBefore, RunningAfter      uint64
+		Action                           string
+		Failed, EventsAvailable          uint64
+		EventBefore, EventAfter          uint64
+		SequenceExhausted                uint64
+		Mono, WallNs                     uint64
+	}{Format: Format, JSeq: 3, Request: 1, Operation: 1, Stage: "processed", Action: "none", Mono: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := encodeBody(Record{Body: plain}, 3); err != nil || !bytes.Equal(raw, original) {
+		t.Fatalf("a record without resync fields changed its bytes: %v", err)
+	}
+	for _, record := range []*SyncRec{
+		{Stage: "requested", Request: 2, Syncing: true, Gap: 64, GapKnown: true, Mono: 2},
+		{Stage: "processed", Request: 2, Operation: 2, Syncing: true, FirstBefore: true, FirstAfter: true, RunningBefore: true, Action: "stop",
+			Gap: 64, GapKnown: true, Reason: "resync_gap", MinGap: 32, MaxStallMs: 30000, Mono: 3},
+		{Stage: "processed", Request: 2, Operation: 3, Syncing: true, FirstBefore: true, FirstAfter: true, RunningAfter: true, Action: "start",
+			Gap: 64, GapKnown: true, Reason: "resync_stall", MinGap: 32, MaxStallMs: 30000, Mono: 4},
+	} {
+		raw, err := encodeBody(Record{Body: record}, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := decodeBody(KindSync, raw)
+		if err != nil || *decoded.Body.(*SyncRec) != *record {
+			t.Fatalf("decoded %+v: %v", decoded.Body, err)
+		}
+	}
+	for _, bad := range []*SyncRec{
+		{Stage: "processed", Action: "stop", Reason: "guessed"},
+		{Stage: "requested", Reason: "resync_gap"},
+	} {
+		if _, err := encodeBody(Record{Body: bad}, 5); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+}

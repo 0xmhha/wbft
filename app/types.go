@@ -102,6 +102,11 @@ type SyncState struct {
 	// Success is meaningful when Syncing turns false: the synchronisation
 	// completed.
 	Success bool
+	// Gap is how many blocks the synchronisation's peer claimed to be ahead
+	// of the local chain when it began (zero when not ahead), and GapKnown
+	// whether the application reports it. The claim is not verified.
+	Gap      uint64
+	GapKnown bool
 }
 
 // ImportFailure reports a block that failed import.

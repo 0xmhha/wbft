@@ -48,7 +48,7 @@ func (w *r01Writer) indexSync(rec journal.Record, pos wal.Position) {
 			}
 			return
 		}
-		if s.Core.SyncTrace > journal.SyncTraceVersion {
+		if s.Core.SyncTrace > journal.SyncTraceGapVersion {
 			w.syncErr = fmt.Errorf("unsupported sync trace version")
 			return
 		}

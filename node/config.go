@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/big"
 	"strings"
+	"time"
 
 	"github.com/0xmhha/wbft/app"
 	"github.com/0xmhha/wbft/chain/validator"
@@ -80,6 +81,14 @@ type Config struct {
 	// module (wbft-stablenet's --log.vmodule patterns of single files);
 	// they are recorded with the settings in force (LOG_CONFIG unmapped).
 	LogUnmapped []string
+	// ResyncPauseMinGap and ResyncPauseMaxStall configure the improvement
+	// pause_on_resync: a synchronisation after the first one that reports a
+	// gap of at least ResyncPauseMinGap blocks (zero: 32) stops the core,
+	// and the core starts again when the head has not advanced for
+	// ResyncPauseMaxStall (zero: 30 s) or the synchronisation ends. They
+	// are ignored without the improvement.
+	ResyncPauseMinGap   uint64
+	ResyncPauseMaxStall time.Duration
 	// Improvements changes the node default set (consensus.NodeDefaults) of
 	// local consensus behaviors: a name enables a behavior, and a name with a
 	// leading '-' disables a default one. Empty keeps the defaults. Unknown

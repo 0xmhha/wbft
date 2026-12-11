@@ -121,6 +121,16 @@ type Node struct {
 	syncOperations uint64
 	syncWake       chan struct{}
 	firstSync      bool // a synchronisation completed in this process
+	// The state of the improvement pause_on_resync, under syncMu: the core
+	// is stopped for a resynchronisation (resyncPaused) since the head
+	// resyncHead, the stall timer resyncStall wakes the sync loop through
+	// resyncWake, and resyncStallUsed keeps a synchronisation whose stall
+	// started the core from stopping it again.
+	resyncPaused    bool
+	resyncStallUsed bool
+	resyncHead      types.Height
+	resyncStall     runner.Timer
+	resyncWake      chan struct{}
 }
 
 type lifeState uint8
@@ -193,7 +203,7 @@ func New(cfg Config, d Deps) (*Node, error) {
 		cfg.ValidatorHistory = &limits
 	}
 	n := &Node{cfg: cfg, d: d, fs: d.fs, clock: d.clock, snaps: source.NewCache(source.DefaultCacheSize), paths: newHeadPaths(headPathsKept), ring: newEventRing(eventsKept),
-		syncWake: make(chan struct{}, 1), coreImprovements: improvements}
+		syncWake: make(chan struct{}, 1), resyncWake: make(chan struct{}, 1), coreImprovements: improvements}
 	if n.fs == nil {
 		n.fs = fsys.OS{}
 	}
@@ -712,7 +722,7 @@ func (n *Node) openJournal(core consensus.Options, runID string) (*journal.FileW
 	n.mu.Unlock()
 	id := journal.Identity{Self: core.Self, BLSPublicKey: n.signer.BLSPublicKey(), Run: runID, Commit: moduleVersion(),
 		ChainID: info.ChainID, GenesisHash: info.GenesisHash, Mode: n.mode(), WireOffset: n.wireOffset(),
-		Core: journal.CoreOptions{ProposerPolicyProfile: journal.CheckedProposerPolicyProfile, SyncTrace: journal.SyncTraceVersion, CacheTrace: journal.CacheTraceVersion, TimerTrace: journal.TimerTraceVersion, ChainConfig: info.ChainConfigJSON, Self: core.Self, Improvements: uint64(core.Improvements),
+		Core: journal.CoreOptions{ProposerPolicyProfile: journal.CheckedProposerPolicyProfile, SyncTrace: n.syncTrace(), CacheTrace: journal.CacheTraceVersion, TimerTrace: journal.TimerTraceVersion, ChainConfig: info.ChainConfigJSON, Self: core.Self, Improvements: uint64(core.Improvements),
 			BacklogLimit: uint64(core.BacklogLimit)}}
 	if core.RoundChangeRetry != nil {
 		id.Core.RoundChangeRetry = &journal.RoundChangeRetryOptions{Profile: journal.RoundChangeRetryProfile, MaxIntervalMs: core.RoundChangeRetry.MaxIntervalMs}
@@ -1284,8 +1294,10 @@ func (n *Node) syncLoop() {
 		case <-n.done:
 			return
 		case <-n.syncWake:
+			n.handleSync()
+		case <-n.resyncWake:
+			n.handleResyncStall()
 		}
-		n.handleSync()
 	}
 }
 

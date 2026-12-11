@@ -7,7 +7,13 @@ import (
 	"github.com/0xmhha/wbft/codec/rlp"
 )
 
-const SyncTraceVersion uint64 = 1
+// SyncTraceVersion is the sync trace of a node; SyncTraceGapVersion that of
+// a node with the improvement pause_on_resync, whose records carry the gap
+// fields.
+const (
+	SyncTraceVersion    uint64 = 1
+	SyncTraceGapVersion uint64 = 2
+)
 
 // SyncRec records a submitted application sync state or its actual handling
 // by the node. Request and processing sequences are separate: notifications
@@ -29,6 +35,17 @@ type SyncRec struct {
 	SequenceExhausted           bool
 	Mono                        time.Duration
 	WallNs                      int64
+	// Gap and GapKnown are the gap the application reported with the
+	// state. Reason names a control of the improvement pause_on_resync
+	// ("resync_gap" for a pause, "resync_stall" for a start after the head
+	// stopped advancing), with the limits in force (MinGap blocks,
+	// MaxStallMs). They are written only with that improvement; a record
+	// without them keeps the bytes of SyncTraceVersion.
+	Gap        uint64
+	GapKnown   bool
+	Reason     string
+	MinGap     uint64
+	MaxStallMs uint64
 }
 
 type syncRLP struct {
@@ -42,15 +59,26 @@ type syncRLP struct {
 	EventBefore, EventAfter          uint64
 	SequenceExhausted                uint64
 	Mono, WallNs                     uint64
+	Gap                              uint64 `rlp:"optional"`
+	GapKnown                         uint64 `rlp:"optional"`
+	Reason                           string `rlp:"optional"`
+	MinGap                           uint64 `rlp:"optional"`
+	MaxStallMs                       uint64 `rlp:"optional"`
 }
 
 func validSyncRec(r *SyncRec) bool {
 	if r == nil || r.Mono < 0 || r.EventsAvailable && r.EventAfter < r.EventBefore {
 		return false
 	}
+	switch r.Reason {
+	case "", "resync_gap", "resync_stall":
+	default:
+		return false
+	}
 	switch r.Stage {
 	case "requested":
-		return r.Operation == 0 && r.Action == "" && !r.FirstBefore && !r.FirstAfter && !r.RunningBefore && !r.RunningAfter && !r.Failed && !r.EventsAvailable && r.EventBefore == 0 && r.EventAfter == 0
+		return r.Operation == 0 && r.Action == "" && !r.FirstBefore && !r.FirstAfter && !r.RunningBefore && !r.RunningAfter && !r.Failed && !r.EventsAvailable && r.EventBefore == 0 && r.EventAfter == 0 &&
+			r.Reason == "" && r.MinGap == 0 && r.MaxStallMs == 0
 	case "processed":
 		return r.Action == "none" || r.Action == "stop" || r.Action == "start"
 	default:
@@ -66,7 +94,8 @@ func encodeSyncRec(r *SyncRec, jseq uint64) ([]byte, error) {
 		Syncing: boolUint(r.Syncing), Success: boolUint(r.Success), FirstBefore: boolUint(r.FirstBefore), FirstAfter: boolUint(r.FirstAfter),
 		RunningBefore: boolUint(r.RunningBefore), RunningAfter: boolUint(r.RunningAfter), Action: r.Action, Failed: boolUint(r.Failed),
 		EventsAvailable: boolUint(r.EventsAvailable), EventBefore: r.EventBefore, EventAfter: r.EventAfter,
-		SequenceExhausted: boolUint(r.SequenceExhausted), Mono: uint64(r.Mono), WallNs: uint64(r.WallNs)})
+		SequenceExhausted: boolUint(r.SequenceExhausted), Mono: uint64(r.Mono), WallNs: uint64(r.WallNs),
+		Gap: r.Gap, GapKnown: boolUint(r.GapKnown), Reason: r.Reason, MinGap: r.MinGap, MaxStallMs: r.MaxStallMs})
 }
 
 func decodeSyncRec(body []byte) (Record, error) {
@@ -74,7 +103,7 @@ func decodeSyncRec(body []byte) (Record, error) {
 	if err := rlp.DecodeStrict(body, &w); err != nil {
 		return Record{}, fmt.Errorf("%w: sync: %v", ErrRecord, err)
 	}
-	for _, value := range []uint64{w.Syncing, w.Success, w.FirstBefore, w.FirstAfter, w.RunningBefore, w.RunningAfter, w.Failed, w.EventsAvailable, w.SequenceExhausted} {
+	for _, value := range []uint64{w.Syncing, w.Success, w.FirstBefore, w.FirstAfter, w.RunningBefore, w.RunningAfter, w.Failed, w.EventsAvailable, w.SequenceExhausted, w.GapKnown} {
 		if value > 1 {
 			return Record{}, fmt.Errorf("%w: invalid sync observation boolean", ErrRecord)
 		}
@@ -82,7 +111,8 @@ func decodeSyncRec(body []byte) (Record, error) {
 	r := &SyncRec{Stage: w.Stage, Request: w.Request, Operation: w.Operation, Syncing: w.Syncing == 1, Success: w.Success == 1,
 		FirstBefore: w.FirstBefore == 1, FirstAfter: w.FirstAfter == 1, RunningBefore: w.RunningBefore == 1, RunningAfter: w.RunningAfter == 1,
 		Action: w.Action, Failed: w.Failed == 1, EventsAvailable: w.EventsAvailable == 1, EventBefore: w.EventBefore, EventAfter: w.EventAfter,
-		SequenceExhausted: w.SequenceExhausted == 1, Mono: time.Duration(w.Mono), WallNs: int64(w.WallNs)}
+		SequenceExhausted: w.SequenceExhausted == 1, Mono: time.Duration(w.Mono), WallNs: int64(w.WallNs),
+		Gap: w.Gap, GapKnown: w.GapKnown == 1, Reason: w.Reason, MinGap: w.MinGap, MaxStallMs: w.MaxStallMs}
 	if w.Format != Format || !validSyncRec(r) {
 		return Record{}, fmt.Errorf("%w: invalid sync control observation", ErrRecord)
 	}
