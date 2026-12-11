@@ -3,6 +3,7 @@ package rpc
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -103,6 +104,7 @@ func Handler(apis []API) http.Handler {
 				return s.ConfigAt(h)
 			}
 			methods[a.Namespace+"_logLevels"] = none(func() any { return s.LogLevels() })
+			chainQueryMethods(a.Namespace, s, methods)
 		}
 		if s, ok := a.Service.(*AdminService); ok {
 			methods[a.Namespace+"_wbftSetLogLevels"] = func(params []json.RawMessage) (any, error) {
@@ -225,5 +227,55 @@ func istanbulMethods(ns string, s *IstanbulService, methods map[string]method) {
 			return nil, errParams
 		}
 		return s.GetWbftExtraInfo(n)
+	}
+}
+
+// chainQueryMethods serves the wbft chain queries over the handler. A block
+// reference that does not read is an invalid parameter with its reason.
+func chainQueryMethods(ns string, s *Service, methods map[string]method) {
+	ref := func(params []json.RawMessage, most int) (BlockRef, error) {
+		var r BlockRef
+		if len(params) < 1 || len(params) > most {
+			return r, errParams
+		}
+		if err := json.Unmarshal(params[0], &r); err != nil {
+			return r, fmt.Errorf("%w: %v", errParams, err)
+		}
+		return r, nil
+	}
+	methods[ns+"_commitSigners"] = func(p []json.RawMessage) (any, error) {
+		r, err := ref(p, 1)
+		if err != nil {
+			return nil, err
+		}
+		return s.CommitSigners(r)
+	}
+	methods[ns+"_validators"] = func(p []json.RawMessage) (any, error) {
+		r, err := ref(p, 1)
+		if err != nil {
+			return nil, err
+		}
+		return s.Validators(r)
+	}
+	methods[ns+"_isValidator"] = func(p []json.RawMessage) (any, error) {
+		r, err := ref(p, 2)
+		if err != nil {
+			return nil, err
+		}
+		var addr *types.Address
+		if len(p) == 2 && string(p[1]) != "null" {
+			addr = new(types.Address)
+			if json.Unmarshal(p[1], addr) != nil {
+				return nil, errParams
+			}
+		}
+		return s.IsValidator(r, addr)
+	}
+	methods[ns+"_extraInfo"] = func(p []json.RawMessage) (any, error) {
+		r, err := ref(p, 1)
+		if err != nil {
+			return nil, err
+		}
+		return s.ExtraInfo(r)
 	}
 }
