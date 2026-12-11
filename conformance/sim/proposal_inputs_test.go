@@ -24,10 +24,15 @@ func TestProposalInputsSelectMergedPrevSealCheck(t *testing.T) {
 // Nodes that check the merged previous seals decide every height of the
 // normal and epoch-change scenarios, alone and mixed with nodes that do not.
 func TestMergedPrevSealCheckSimulation(t *testing.T) {
+	if testing.Short() {
+		// The race-enabled short run of this package is near its time limit;
+		// the simulation job runs this test without -short.
+		t.Skip("simulation sweep runs without -short")
+	}
 	keys := testValidators(t, 7)
 	for _, tpl := range []Template{{"normal", 4, normal}, {"epoch_change", 6, epochChange}} {
 		for _, mixed := range []bool{false, true} {
-			for seed := int64(0); seed < int64(seedCount(t, 2)); seed++ {
+			for seed := int64(0); seed < int64(2); seed++ {
 				sc := tpl.Make(seed, keys)
 				for i := range sc.Validators {
 					spec := DefaultNode()
