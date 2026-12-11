@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -345,6 +346,9 @@ func (n *Node) start(ctx context.Context) error {
 	cfg, err := types.ParseChainConfig(info.ChainConfigJSON)
 	if err != nil {
 		return refuse("%v", err)
+	}
+	if keys, err := types.UnusedChainConfigKeys(info.ChainConfigJSON); err == nil && len(keys) > 0 {
+		n.log.Warn("the chain configuration has keys that no node reads", "keys", strings.Join(keys, ","))
 	}
 	cfg, err = cfg.CheckedProposerPolicy()
 	if err != nil {
