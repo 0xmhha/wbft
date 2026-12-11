@@ -219,6 +219,9 @@ func checkChainConfig(cfg *types.Config) error {
 	if err := cfg.CheckTransitions(); err != nil {
 		return refuse("%v", err)
 	}
+	if err := cfg.CheckDurations(); err != nil {
+		return refuse("%v", err)
+	}
 	if err := cfg.Init.Check(); err != nil {
 		return refuse("%v", err)
 	}
