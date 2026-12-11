@@ -1057,11 +1057,15 @@ The deterministic simulator uses the same parent-state candidate schedule when t
 
 ### Local import monitoring
 
-`node.Config.Improvements` accepts explicit local behavior names. The default
-remains the existing restart-safety set. Unknown or repeated names are rejected;
-these settings cannot disable restart safety and do not change header validity,
-chain configuration or wire payloads. Enabled names are reported with source
-`node` in `NODE_START` and `wbft_nodeInfo`; journal metadata retains the exact mask.
+`node.Config.Improvements` accepts explicit local behavior names. A node starts
+from the node default set `consensus.NodeDefaults`, which is currently the
+restart-safety set. A name enables a behavior; a name with a leading `-`
+disables a member of the default set. Unknown or repeated names, a name given
+both ways, disabling a restart-safety rule and disabling a behavior that is not
+a default are rejected. These settings do not change header validity, chain
+configuration or wire payloads. Members of the default set are reported with
+source `profile` and other enabled names with source `node` in `NODE_START`
+and `wbft_nodeInfo`; journal metadata retains the exact mask.
 
 `commit_watchdog` resets the round timer after a block is decided. While import
 is pending and the block is not marked bad, expiry renews the monitor without

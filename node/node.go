@@ -164,15 +164,9 @@ func New(cfg Config, d Deps) (*Node, error) {
 		}
 		cfg.NextHeight = &l
 	}
-	improvements := consensus.RestartSafety
-	seenImprovements := map[string]bool{}
-	for _, name := range cfg.Improvements {
-		i, ok := consensus.ParseImprovement(name)
-		if !ok || seenImprovements[name] {
-			return nil, fmt.Errorf("%w: unknown or repeated consensus improvement %q", ErrConfig, name)
-		}
-		seenImprovements[name] = true
-		improvements = improvements.With(i)
+	improvements, err := resolveImprovements(cfg.Improvements, consensus.NodeDefaults)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.ValidatorHistory != nil && !improvements.Has(consensus.DeferValidatorStart) {
 		return nil, fmt.Errorf("%w: validator history requires defer_validator_start", ErrConfig)
@@ -1037,7 +1031,7 @@ func (n *Node) improvements() []rpc.Improvement {
 	for _, name := range n.coreImprovements.Names() {
 		i, _ := consensus.ParseImprovement(name)
 		source := "node"
-		if consensus.RestartSafety.Has(i) {
+		if consensus.NodeDefaults.Has(i) {
 			source = "profile"
 		}
 		out = append(out, rpc.Improvement{Name: name, Source: source})
