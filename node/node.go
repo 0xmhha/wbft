@@ -99,6 +99,7 @@ type Node struct {
 	refusals     *metrics.Counter   // wbft_privval_refusals_total
 	cacheMisses  *metrics.Counter   // wbft_authority_cache_misses_total
 	oversized    *metrics.Counter   // wbft_oversized_proposal_extras_total
+	excluded     *metrics.Gauge     // wbft_epoch_excluded_candidates
 	valMetrics   *validatorMetrics  // wbft_validator_*
 	partDropped  *metrics.Counter   // wbft_participation_write_dropped_total
 	evDropped    *metrics.Counter   // wbft_events_dropped_total
@@ -210,6 +211,8 @@ func New(cfg Config, d Deps) (*Node, error) {
 		"Authority snapshots of a parent missing from the cache, once per parent and verification, by context.", "context")
 	n.oversized = n.metrics.Counter("wbft_oversized_proposal_extras_total",
 		"Proposals whose header extra exceeds 100 KiB, by verification path.", "path")
+	n.excluded = n.metrics.Gauge("wbft_epoch_excluded_candidates",
+		"Candidates of the latest epoch header that are not validators (no BLS public key).")
 	n.valMetrics = newValidatorMetrics(n.metrics)
 	n.evDropped = n.metrics.Counter("wbft_events_dropped_total",
 		"Event records dropped because the event writer's queue was full; a dropped record in the stream stands for them.")

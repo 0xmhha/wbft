@@ -728,7 +728,8 @@
         "kind": { "const": "HEALTH" },
         "what": {
           "enum": ["head_mismatch", "peer_inbound_overflow", "peer_inbound_disconnect", "privval_refusal", "sign_floor_skip",
-            "snapshot_missing_at_preprepare", "snapshot_missing_at_local_reproposal", "snapshot_missing_at_head", "consensus_halted", "disconnect", "same_block_transitions", "future_proposal_wait_exceeded"]
+            "snapshot_missing_at_preprepare", "snapshot_missing_at_local_reproposal", "snapshot_missing_at_head", "consensus_halted", "disconnect", "same_block_transitions", "future_proposal_wait_exceeded",
+            "epoch_candidates_excluded"]
         },
         "peer": { "$ref": "#/$defs/address" },
         "code": { "$ref": "#/$defs/code" },
@@ -742,7 +743,8 @@
         "wait_ns": { "$ref": "#/$defs/decimal" },
         "limit_ns": { "$ref": "#/$defs/decimal" },
         "error": { "type": "string" },
-        "reason": { "type": "string" }
+        "reason": { "type": "string" },
+        "addresses": { "type": "array", "items": { "$ref": "#/$defs/address" } }
       },
       "required": ["what"],
       "unevaluatedProperties": false
