@@ -12,6 +12,7 @@ import (
 	"github.com/0xmhha/wbft/app"
 	"github.com/0xmhha/wbft/chain/validator"
 	"github.com/0xmhha/wbft/chain/validator/source"
+	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/consensus"
 	"github.com/0xmhha/wbft/consensus/runner"
 	"github.com/0xmhha/wbft/internal/faultpoint"
@@ -52,6 +53,11 @@ type Config struct {
 	// public key of this one, or its seals do not verify. It requires a node
 	// key.
 	BLSKeyFile string
+	// Checkpoint is a block the operator trusts. The node refuses to start
+	// when its stored chain has another block at that number, and its
+	// header-only verification (import and synchronisation) refuses a header
+	// at that number with another hash. Nil checks nothing.
+	Checkpoint *types.Checkpoint
 	// TakeoverGuard sets the sign floor at head + 1 when the sign state is
 	// empty and the head is above genesis, so that a node that takes over
 	// a key without its sign record signs nothing at that height
@@ -213,6 +219,24 @@ func resolveImprovements(names []string, defaults consensus.ImprovementSet) (con
 		}
 	}
 	return set, nil
+}
+
+// checkCheckpoint refuses a stored chain that has another block at the
+// configured checkpoint's number. A number the chain has not reached is
+// accepted: header-only verification checks it when it arrives.
+func (n *Node) checkCheckpoint() error {
+	cp := n.cfg.Checkpoint
+	if cp == nil || !cp.Number.IsUint64() {
+		return nil
+	}
+	h := n.d.App.HeaderByNumber(cp.Number.Big().Uint64())
+	if h == nil {
+		return nil
+	}
+	if hash := codec.BlockHash(h); hash != cp.Hash {
+		return refuse("the stored chain conflicts with the configured checkpoint: block %s is %x, not %x", cp.Number, hash, cp.Hash)
+	}
+	return nil
 }
 
 func refuse(format string, args ...any) error {

@@ -158,6 +158,15 @@ func verifySteps(env *Env, h *types.Header, parents []*types.Header, v, vp *vali
 	// H1: a header without Number cannot be represented (Number is always
 	// present in types.Header).
 
+	// A configured checkpoint, in header-only verification only: the header
+	// at its number must be the checkpoint block. A chain that leaves the
+	// checkpoint is refused there, however its seals were made.
+	if cp := env.Checkpoint; cp != nil && opt.Mode == HeaderOnly && h.Number.Cmp(cp.Number) == 0 {
+		if hash := codec.BlockHash(h); hash != cp.Hash {
+			return stepErr("checkpoint", "ErrCheckpointMismatch", fmt.Errorf("%w: block %s is %x, the checkpoint %x", ErrCheckpointMismatch, h.Number, hash, cp.Hash))
+		}
+	}
+
 	// H2
 	//
 	// Spec: WBFT-HDR-081

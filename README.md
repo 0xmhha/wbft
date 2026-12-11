@@ -394,6 +394,23 @@ a top-level `qbft`, `istanbul` or `ibft2` section, keys of `anzeon` other than
 the transitions; keys are compared without case, as JSON decoding reads them).
 It still starts; the execution layer's keys are not reported.
 
+## Trusted checkpoint
+
+A node that synchronises from genesis can tell the network's chain from
+another chain signed with old validator keys only by following every epoch
+from the genesis. `node.Config.Checkpoint` (`types.ParseCheckpoint` reads
+`<number>=<hash>`) names a block the operator trusts. Since a block hash
+covers the header without its seals, epoch information included, the pair
+also fixes the validator set the block announces.
+
+With a checkpoint, the node refuses to start when its stored chain has
+another block at that number, and its header-only verification (import and
+synchronisation) refuses a header at that number with another hash, with the
+step `checkpoint` and `header.ErrCheckpointMismatch`. Proposal verification
+ignores it, so votes are unchanged, and a wrong checkpoint only separates
+that node from the network. The checkpoint adds a refusal and skips no
+verification: headers below it are still verified from the genesis.
+
 ## Simulation and journal replay
 
 `conformance/sim` runs N nodes on a manual clock with the real runner,

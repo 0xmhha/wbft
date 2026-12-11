@@ -367,6 +367,9 @@ func (n *Node) start(ctx context.Context) error {
 	if err := checkChainConfig(cfg); err != nil {
 		return err
 	}
+	if err := n.checkCheckpoint(); err != nil {
+		return err
+	}
 	if err := consensus.CheckInitialRoundBudget(cfg, n.coreImprovements); err != nil {
 		return refuse("%v", err)
 	}
@@ -431,7 +434,8 @@ func (n *Node) start(ctx context.Context) error {
 	n.chainCfg = cfg
 	n.rej = rej
 	n.view = &chainView{a: n.d.App, cfg: cfg, snaps: n.snaps, now: n.clock.Now, rej: rej, log: n.log, misses: n.cacheMisses, oversized: n.oversized, oversizedLog: &heightLog{}, emit: n.emit,
-		futureTimeAllowance: n.coreImprovements.Has(consensus.UseFutureTimeAllowance), checkEpochInfoPresence: n.coreImprovements.Has(consensus.CheckEpochInfoPresence), observation: observation}
+		futureTimeAllowance: n.coreImprovements.Has(consensus.UseFutureTimeAllowance), checkEpochInfoPresence: n.coreImprovements.Has(consensus.CheckEpochInfoPresence), observation: observation,
+		checkpoint: n.cfg.Checkpoint}
 	n.valMetrics.attach(n.d.App, n.view.ValidatorsAt, func(h types.Height) time.Duration {
 		return time.Duration(cfg.ConfigAt(h).BlockPeriodSeconds) * time.Second //nolint:gosec // seconds of a config
 	}, func(h types.Height) uint64 { return cfg.ConfigAt(h).EpochLength })
