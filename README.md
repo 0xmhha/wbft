@@ -1087,6 +1087,23 @@ unbound historical results and queued superseded timer expiries cannot change
 the current view. These options are individually opt-in and do not declare that
 every behavior of an `improved` profile is implemented.
 
+`advance_on_commit_failure` has a known liveness boundary. A node that decides
+a block and sees its import fail sends ROUND-CHANGE for the next round at once
+and rejects the block from then on. Nodes that are locked on the block but have
+not collected the COMMIT quorum yet can follow those round changes by the F+1
+rule before the remaining COMMITs arrive. They never import the block, so they
+do not learn that it is bad and keep their lock. With at least f+1 nodes on
+each side, every round-change quorum carries that lock, the locked block is the
+only proposal that can be justified, and the nodes that saw it fail keep it
+from reaching a PREPARE quorum: the height makes no further progress. Safety is
+unaffected; the block is never imported and no other block is decided at that
+height. In the deterministic simulator, the `bad_block_after_commit` scenario
+with this option on every node stops progressing for 6 of 200 seeds, and for
+none with `commit_watchdog` alone or the default behavior;
+`TestAdvanceOnCommitFailureLockSplitBoundary` pins one of them. Until the
+boundary is fixed, this option should not be part of the default behavior or of
+an `improved` profile.
+
 The runner appends the decided view to import-result input records only when
 one of these options is enabled. Older two-field input records retain their
 original encoding. Readers of new opted-in journals and WALs must understand
