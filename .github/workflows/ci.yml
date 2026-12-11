@@ -33,8 +33,11 @@ jobs:
       - run: go build ./...
       - run: go vet ./...
       # -short keeps the simulation tests to a few seeds under the race
-      # detector; the simulation job runs more.
-      - run: go test -race -short ./...
+      # detector; the simulation job runs more. conformance/sim alone takes
+      # about 6 minutes on a fast runner and more than 10 on a slow one, so
+      # the default 10-minute limit per test binary is raised to the one the
+      # simulation job uses.
+      - run: go test -race -short -timeout 30m ./...
 
   simulation:
     # The deterministic simulator: the scenario bundle with reference
