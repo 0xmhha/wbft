@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"strings"
 
@@ -269,6 +270,54 @@ func (c *Config) CheckTransitions() error {
 		}
 		if t.WBFT == nil {
 			return &ErrConfig{Field: fmt.Sprintf("transitions[%d]", i), Reason: "no WBFT field"}
+		}
+	}
+	return nil
+}
+
+// The largest time settings a node can convert to a time.Duration (at most
+// 2^63 - 1 nanoseconds): in seconds, and in milliseconds for the request
+// timeout, which configurations give in seconds and nodes keep in
+// milliseconds (Params.RequestTimeoutMs).
+const (
+	MaxDurationSeconds = uint64(math.MaxInt64 / 1_000_000_000)
+	MaxDurationMs      = uint64(math.MaxInt64 / 1_000_000)
+)
+
+// CheckDurations reports a time setting that a node cannot convert to a
+// duration: a request timeout above MaxDurationMs milliseconds, or a block
+// period or a request timeout cap above MaxDurationSeconds seconds, in the
+// base parameters or in a transition (by its index after sorting). The
+// conversion would overflow and time rounds and blocks with an arbitrary
+// value, so a node refuses the configuration at start-up. The request
+// timeout is checked after the reference's conversion to milliseconds,
+// which wraps modulo 2^64; ParseChainConfig and ConfigAt are unchanged.
+func (c *Config) CheckDurations() error {
+	tooLong := func(field string, v, limit uint64, unit string) error {
+		return &ErrConfig{Field: field, Reason: fmt.Sprintf("%d %s exceeds the longest duration a node can time (%d %s)", v, unit, limit, unit)}
+	}
+	if c.base.RequestTimeoutMs > MaxDurationMs {
+		return tooLong("anzeon.wbft.requestTimeoutSeconds", c.base.RequestTimeoutMs, MaxDurationMs, "ms")
+	}
+	if c.base.BlockPeriodSeconds > MaxDurationSeconds {
+		return tooLong("anzeon.wbft.blockPeriodSeconds", c.base.BlockPeriodSeconds, MaxDurationSeconds, "s")
+	}
+	if c.base.MaxRequestTimeoutSeconds > MaxDurationSeconds {
+		return tooLong("anzeon.wbft.maxRequestTimeoutSeconds", c.base.MaxRequestTimeoutSeconds, MaxDurationSeconds, "s")
+	}
+	for i, t := range c.transitions {
+		if t.WBFT == nil {
+			continue
+		}
+		// uint64 product, wrapping modulo 2^64 as in the reference.
+		if ms := t.WBFT.RequestTimeoutSeconds * 1000; ms > MaxDurationMs {
+			return tooLong(fmt.Sprintf("transitions[%d].requestTimeoutSeconds", i), ms, MaxDurationMs, "ms")
+		}
+		if t.WBFT.BlockPeriodSeconds > MaxDurationSeconds {
+			return tooLong(fmt.Sprintf("transitions[%d].blockPeriodSeconds", i), t.WBFT.BlockPeriodSeconds, MaxDurationSeconds, "s")
+		}
+		if m := t.WBFT.MaxRequestTimeoutSeconds; m != nil && *m > MaxDurationSeconds {
+			return tooLong(fmt.Sprintf("transitions[%d].maxRequestTimeoutSeconds", i), *m, MaxDurationSeconds, "s")
 		}
 	}
 	return nil
