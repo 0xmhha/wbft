@@ -51,14 +51,16 @@ func verifyProposedEpoch(env *Env, h, parent *types.Header, parents []*types.Hea
 	if x.EpochInfo == nil {
 		return validator.ErrEpochInfoNil
 	}
-	if env.Snapshots != nil {
-		if snapshot, ok := env.Snapshots.Get(h.ParentHash); ok && snapshot != nil {
-			if snapshot.Hash() != h.ParentHash || snapshot.Number().Cmp(parent.Number) != 0 {
-				return ErrSnapshotMismatch
-			}
-			if snapshot.HasCandidates() {
-				return epoch.VerifyEpochInfo(epochPendingChain{env.Chain, parents}, env.Config, h, snapshot.Candidates())
-			}
+	snapshot, ok, err := env.lookupSnapshot(h.ParentHash)
+	if err != nil {
+		return err
+	}
+	if ok {
+		if snapshot.Hash() != h.ParentHash || snapshot.Number().Cmp(parent.Number) != 0 {
+			return ErrSnapshotMismatch
+		}
+		if snapshot.HasCandidates() {
+			return epoch.VerifyEpochInfo(epochPendingChain{env.Chain, parents}, env.Config, h, snapshot.Candidates())
 		}
 	}
 	if opt.Mode == Proposal {

@@ -33,7 +33,9 @@ type Env struct {
 
 	// Snapshots gives the authority snapshot of an executed block (steps
 	// H15b and H21), including candidate input for an activated child epoch.
-	// Nil means no snapshot is available.
+	// Nil means no snapshot is available. A reader that also implements
+	// SnapshotLookup tells a state that is not kept from a snapshot that
+	// cannot be built.
 	Snapshots SnapshotReader
 
 	// Now is the verifier's clock (step H2 and the future-proposal wait).
@@ -67,6 +69,15 @@ type PartB interface {
 // SnapshotReader is the read side of the authority snapshot cache.
 type SnapshotReader interface {
 	Get(hash types.Hash) (*source.AuthoritySnapshot, bool)
+}
+
+// SnapshotLookup is an optional extension of SnapshotReader that the header
+// rules use instead of Get. Lookup returns (nil, nil) when the state after
+// the block is not kept, which skips the state steps in HeaderOnly mode as a
+// missing snapshot does, and an error when the snapshot cannot be built for
+// another reason, which fails the step in every mode.
+type SnapshotLookup interface {
+	Lookup(hash types.Hash) (*source.AuthoritySnapshot, error)
 }
 
 // Mode tells whether a missing parent snapshot skips the state-dependent
