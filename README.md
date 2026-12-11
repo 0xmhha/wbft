@@ -377,6 +377,16 @@ overrides below also take seconds and retain their own positive-value checks.
 These unit descriptions do not add conversion range checks or change existing
 timeout arithmetic, genesis files or stored chain configurations.
 
+A node reads only the WBFT parameters above from `anzeon.wbft` and from each
+transition. Keys it does not read have no effect, such as settings carried
+over from other BFT clients (`anzeon.wbft.emptyBlockPeriodSeconds`,
+`transitions[i].validatorselectionmode`, a top-level `qbft` section). At
+start the node logs one warning that lists them (`types.UnusedChainConfigKeys`:
+a top-level `qbft`, `istanbul` or `ibft2` section, keys of `anzeon` other than
+`wbft`, `init` and `systemContracts`, and other keys of `anzeon.wbft` and of
+the transitions; keys are compared without case, as JSON decoding reads them).
+It still starts; the execution layer's keys are not reported.
+
 ## Simulation and journal replay
 
 `conformance/sim` runs N nodes on a manual clock with the real runner,
