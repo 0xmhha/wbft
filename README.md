@@ -684,7 +684,8 @@ Chain-level rules come only from the genesis chain configuration's
 `minimalSealerBitmap`, `stableCandidateSort`, `firstProposerDiligenceCap`,
 `committedEpochDiligence`, `replayPerBlockPolicy`, `epochInfoInProposal`,
 `blsRandao` and `roundChangeDomain`. Each key is disabled when missing or null; a
-non-negative JSON integer sets its activation height. Node profiles and local options do not override
+non-negative JSON integer sets its activation height, except that `blsRandao`
+and `roundChangeDomain` require a positive integer. Node profiles and local options do not override
 these values. Unknown consensus or feature rule keys refuse startup.
 
 `types.Config.Rules` reads activation using full heights. Header rules
