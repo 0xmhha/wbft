@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/0xmhha/wbft/chain/validator"
 	"github.com/0xmhha/wbft/chain/window"
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/codec/rlp"
@@ -221,7 +222,9 @@ func (r *observationRuntime) CheckFormat(h *types.Header, parents []*types.Heade
 	chain := observationChain{r.chain, parents}
 	p := chain.HeaderByHash(h.ParentHash)
 	if p == nil {
-		return window.ErrHistory
+		// The parent is neither supplied nor stored, which depends on this
+		// node; a number that does not follow the parent (below) does not.
+		return validator.NotStored(window.ErrHistory)
 	}
 	at := p.Number.AddUint64(1)
 	if at.Cmp(r.cfg.Policy.Activation) < 0 {
