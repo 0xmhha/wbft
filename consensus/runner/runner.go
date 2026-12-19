@@ -69,7 +69,8 @@ type Chain interface {
 	// proposal from the future fails with header.ErrFutureBlock and the time
 	// to wait.
 	ValidateProposal(b *types.Block) (time.Duration, error)
-	// IsBadBlock reports whether the block is recorded as bad.
+	// IsBadBlock reports whether the block is recorded as bad; with
+	// ignore_local_bad_blocks, the records of local causes are left out.
 	IsBadBlock(h types.Hash) bool
 }
 

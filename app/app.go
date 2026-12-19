@@ -66,6 +66,22 @@ type DecidedBlockSender interface {
 	SendDecidedBlock(peer types.Address, hash types.Hash) bool
 }
 
+// LocalBadBlocks is an optional Application extension for the node option
+// ignore_local_bad_blocks: the application records why it marked a block
+// as bad and tells the records whose cause is local to this node (a parent
+// that is not stored, the local clock, a stopped service, unavailable
+// state) from those whose cause is a defect of the block.
+type LocalBadBlocks interface {
+	// ReportsLocalBadBlocks reports whether the application records which
+	// bad blocks failed for a reason local to this node (context S). A
+	// node with the option refuses to start when it reports false.
+	ReportsLocalBadBlocks() bool
+	// IsBadBlockExceptLocal is IsBadBlock without the records whose cause
+	// the application recorded as local to this node (context C; never
+	// blocks). A record without a known cause counts as bad.
+	IsBadBlockExceptLocal(hash types.Hash) bool
+}
+
 // Consensus is implemented by the consensus node and called by the
 // application from its own goroutines (context A). Notifications (the On
 // methods and SubmitProposal) never block. No method waits for the

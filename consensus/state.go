@@ -96,10 +96,12 @@ type roundState struct {
 	// badBlockReleased records that the bad-block rule released a prepared
 	// pair in this sequence (BadBlockReleaseMark).
 	badBlockReleased bool
-	// importHash and importResultSeen belong only to this decided view.
-	// They are set only when an import-related behavior is enabled.
+	// importHash, importResultSeen and importFailed belong only to this
+	// decided view. They are set only when an import-related behavior is
+	// enabled; importFailed records that the result seen was a failure.
 	importHash       *types.Hash
 	importResultSeen bool
+	importFailed     bool
 }
 
 func newRoundState(view types.View) *roundState {
