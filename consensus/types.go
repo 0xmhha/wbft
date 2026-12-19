@@ -268,6 +268,14 @@ const (
 	// advancing for a limit. It departs from SNET-SYNC-030, which stops the
 	// core only before the first synchronisation completed.
 	PauseOnResync
+	// RequireLowSMessages ignores a received message whose outer signature
+	// has an S above n/2. Honest signers produce only low-S signatures, so a
+	// high-S message is a copy whose signature was changed after signing or
+	// comes from a faulty signer. It applies to the outer signature only: the
+	// justification members of a PRE-PREPARE or ROUND-CHANGE and the header
+	// signatures keep the acceptance rules of WBFT-CRYPTO-014, which this
+	// option departs from for the outer signature.
+	RequireLowSMessages
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -314,6 +322,7 @@ var improvementNames = [...]string{
 	AdvanceOnCommitHeaderFailure: "advance_on_commit_header_failure",
 	DisconnectInvalidSigners:     "disconnect_invalid_signers",
 	PauseOnResync:                "pause_on_resync",
+	RequireLowSMessages:          "require_low_s_messages",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.

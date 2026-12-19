@@ -131,7 +131,7 @@ func validInboxRec(r *InboxRec) bool {
 			return false
 		}
 		switch r.Result {
-		case "insert", "replace", "duplicate", "signature", "membership", "window":
+		case "insert", "replace", "duplicate", "signature", "membership", "window", "high_s":
 			return true
 		}
 	case "take", "discard":

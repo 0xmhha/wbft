@@ -169,6 +169,15 @@ func (r *Runner) checkNextHeight() bool {
 	p.mu.Unlock()
 	o, err := consensus.RecoverOuterWithDomain(codec.Code(e.record.Code), e.record.Payload, r.cfg.Core.RoundChangeDomain)
 	if err == nil {
+		// The optional receive rules on the outer signature apply here as
+		// well, so that a changed copy cannot take the slot of its signer,
+		// code and view. Entries restored from the WAL were admitted under
+		// the options of their run and are not checked again.
+		if reason, ok := consensus.CheckInboundSignature(r.cfg.Core.Improvements, o.Signature); !ok {
+			err = errors.New("runner: deferred message encoding: " + reason)
+		}
+	}
+	if err == nil {
 		snap := r.snap.Load()
 		if snap != nil && snap.Running && outsideWindow(snap, o.Code, o.View) {
 			err = errors.New("runner: deferred view outside receive window")

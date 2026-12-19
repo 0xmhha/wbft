@@ -411,6 +411,13 @@ func (b *inbox) check(entry inboxEntry) {
 		}
 		return
 	}
+	// Optional rules on the outer form (require_low_s_messages). The failure
+	// is not recorded in the receive-failure cache.
+	if reason, ok := consensus.CheckInboundEncoding(r.cfg.Core.Improvements, in.Payload, v.Msg); !ok {
+		b.rejectedSource(entry, reason, snapshotSource)
+		r.prefilter(in, v, event.Ignore, reason, false)
+		return
+	}
 	if snap != nil && snap.Running && outsideWindow(snap, code, v.Msg.View) {
 		b.rejectedSource(entry, "window", snapshotSource)
 		r.prefilter(in, v, event.Ignore, "window", false)

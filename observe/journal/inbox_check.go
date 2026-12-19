@@ -188,6 +188,7 @@ func inspectInboxSourcesProfile(records []Record, limits InboxLimits, discarded 
 	raw := map[receiveSourceCaptureKey]receiveRawSource{}
 	peers := map[string]map[uint32]types.Address{}
 	domains := map[string]*types.RoundChangeDomain{}
+	improvements := map[string]consensus.ImprovementSet{}
 	offsets := map[string]uint64{}
 	sessions := map[SessionRef]types.Address{}
 	writer := ""
@@ -205,6 +206,7 @@ func inspectInboxSourcesProfile(records []Record, limits InboxLimits, discarded 
 				return unavailable("round_change_domain_context_unavailable")
 			}
 			domains[writer] = domain
+			improvements[writer] = consensus.ImprovementSet(r.Core.Improvements)
 			if old, exists := offsets[writer]; exists && old != r.WireOffset {
 				return inconsistent("wire_offset_changed")
 			}
@@ -512,6 +514,8 @@ func inspectInboxSourcesProfile(records []Record, limits InboxLimits, discarded 
 					if errors.Is(recoverError, ecdsa.ErrUnauthorizedAddress) {
 						result = "membership"
 					}
+				} else if reason, ok := consensus.CheckInboundEncoding(improvements[name], original.Payload, v.Msg); !ok {
+					result = reason
 				} else if inboxWindow(publication.snapshot, codec.Code(original.Code), v.Msg.View) {
 					result = "window"
 				}

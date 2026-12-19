@@ -1,6 +1,8 @@
 package consensus
 
 import (
+	"bytes"
+
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/crypto/ecdsa"
 	"github.com/0xmhha/wbft/types"
@@ -13,6 +15,8 @@ type OuterSigner struct {
 	Code   codec.Code
 	View   types.View
 	Source types.Address
+	// Signature is the outer signature Source was recovered from.
+	Signature []byte
 }
 
 // RecoverOuter recovers only the outer ECDSA signature using the codec's
@@ -35,5 +39,5 @@ func RecoverOuterWithDomain(code codec.Code, payload []byte, domain *types.Round
 	if err != nil {
 		return nil, err
 	}
-	return &OuterSigner{Code: code, View: e.View, Source: source}, nil
+	return &OuterSigner{Code: code, View: e.View, Source: source, Signature: bytes.Clone(e.Signature)}, nil
 }

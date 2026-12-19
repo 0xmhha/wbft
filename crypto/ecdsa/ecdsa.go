@@ -3,6 +3,7 @@ package ecdsa
 import (
 	stdecdsa "crypto/ecdsa"
 	"errors"
+	"math/big"
 
 	"github.com/0xmhha/wbft/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -24,6 +25,15 @@ const SignatureLength = 65
 var (
 	ErrInvalidSignature    = errors.New("invalid signature")
 	ErrUnauthorizedAddress = errors.New("unauthorized address")
+	// ErrHighS is returned by RequireLowS for a signature whose S is above
+	// n/2. Recovery accepts such a signature (WBFT-CRYPTO-014).
+	ErrHighS = errors.New("signature S is above n/2")
+)
+
+// curveN is the secp256k1 group order n, halfN is n/2.
+var (
+	curveN = crypto.S256().Params().N
+	halfN  = new(big.Int).Rsh(curveN, 1)
 )
 
 // PrivateKeyFromBytes returns the key with the 32-byte big-endian scalar b.
@@ -76,6 +86,26 @@ func RecoverAddress(hash types.Hash, sig []byte) (types.Address, error) {
 		return types.Address{}, err
 	}
 	return crypto.PubkeyToAddress(*pub), nil
+}
+
+// RequireLowS reports whether sig has an S of at most n/2, as Sign produces.
+// It does not recover the signer, and RecoverAddress keeps accepting a high
+// S. A signature outside the ranges RecoverAddress accepts (65 bytes, a
+// recovery byte below 4, R and S in [1, n-1]) fails with ErrInvalidSignature;
+// one inside them whose S is above n/2 fails with ErrHighS. A recovery byte of
+// 2 or 3 is inside the ranges, as for RecoverAddress.
+func RequireLowS(sig []byte) error {
+	if len(sig) != SignatureLength || sig[64] >= 4 {
+		return ErrInvalidSignature
+	}
+	r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64])
+	if r.Sign() == 0 || r.Cmp(curveN) >= 0 || s.Sign() == 0 || s.Cmp(curveN) >= 0 {
+		return ErrInvalidSignature
+	}
+	if s.Cmp(halfN) > 0 {
+		return ErrHighS
+	}
+	return nil
 }
 
 // RecoverDataSigner is ecdsa_recover_address(data, sig): RecoverAddress over
