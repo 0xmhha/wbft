@@ -642,17 +642,19 @@ func (r *Runner) afterReplayTimers(timers []*consensus.ArmTimer, snap *consensus
 // entered the view; without it a restarted proposer would not propose
 // before the round timeout. It does so only while that request is
 // unsatisfied: the core waits for a proposal in AcceptRequest, holds no
-// request and no PRE-PREPARE, has no lock and did not propose in a round
-// above 0. A proposer whose log holds its block or its proposal for the
-// view is not asked again. The request is not an output of a replayed
-// step: its event has no step and its wait runs from the current time.
+// request and no PRE-PREPARE of the current round, has no lock and did not
+// propose in a round above 0. A round change keeps the PRE-PREPARE of an
+// earlier round, which is not a proposal of the current one. A proposer
+// whose log holds its block or its proposal for the view is not asked
+// again. The request is not an output of a replayed step: its event has no
+// step and its wait runs from the current time.
 func (r *Runner) restoreBuild(build *consensus.RequestBuild) {
 	if build == nil || r.Halted() != nil {
 		return
 	}
 	v := r.core.Vars()
 	if v == nil || build.Height.Cmp(v.View.Sequence) != 0 || v.State != consensus.AcceptRequest ||
-		v.PendingRequest != nil || v.Preprepare != nil || v.LockedBlock != nil ||
+		v.PendingRequest != nil || v.Preprepare != nil && v.Preprepare.Round.Cmp(v.View.Round) >= 0 || v.LockedBlock != nil ||
 		!v.View.Round.IsZero() && v.PreprepareSent.Cmp(v.View.Round) >= 0 {
 		return
 	}

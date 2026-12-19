@@ -24,6 +24,23 @@ func buildsFor(a *fakeApp, v types.View) int {
 	return count
 }
 
+// preprepares returns the PRE-PREPAREs of view v that the node sent; the
+// node also relays the PRE-PREPAREs of other proposers.
+func preprepares(t *testing.T, n *tnode, v types.View) []*codec.Message {
+	t.Helper()
+	var out []*codec.Message
+	for _, p := range n.net.own(codec.CodePreprepare) {
+		m, err := codec.DecodeMessage(codec.CodePreprepare, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.View.Cmp(v) == 0 {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // TestReplayRequestsBuildOfCurrentView: a proposer that restarts in round 0
 // of a height before it received its block replays the log of that height
 // and asks the builder for the block of the current view again. The replay
@@ -190,5 +207,137 @@ func TestValidatorHistoryRestoredBuildStamp(t *testing.T) {
 	}
 	if got := restoredBuildStamps(t, n.events); got != 1 {
 		t.Fatalf("BUILD_REQUEST events of the restarted engine: %d", got)
+	}
+}
+
+// TestReplayRequestsBuildAfterEarlierPreprepare: the proposer of round 1
+// that accepted the PRE-PREPARE of round 0 without a lock, moved to round 1
+// on the round timeout and restarted before its block arrived asks the
+// builder again for the block of round 1. The round state keeps the
+// PRE-PREPARE of round 0, but that is not a proposal of round 1: without the
+// block the proposer has nothing to propose when the round changes reach a
+// quorum.
+func TestReplayRequestsBuildAfterEarlierPreprepare(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags consensus.ImprovementSet
+	}{
+		{"default", 0},
+		{"deferred validator start", consensus.ImprovementSet(0).With(consensus.DeferValidatorStart)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newKeys(t, 4)
+			// Validator 1 is the proposer of (10, 1), validator 0 of (10, 0).
+			n := newTNode(t, k, 1)
+			n.opts.Improvements = n.opts.Improvements | tc.flags
+			n.boot()
+			b0 := block(t, 10, 0, k.addrs[0], codec.BlockHash(n.chain.head))
+			n.deliver(0, codec.CodePreprepare, k.preprepare(t, 0, view(10, 0), b0))
+			if v := n.r.Vars(); v == nil || v.State != consensus.Preprepared {
+				t.Fatalf("PRE-PREPARE of round 0 not accepted: %+v", v)
+			}
+			n.advance(3 * time.Second)
+			check := func(when string) {
+				t.Helper()
+				v := n.r.Vars()
+				if v == nil || v.View.Cmp(view(10, 1)) != 0 || v.State != consensus.AcceptRequest || v.Preprepare == nil ||
+					!v.Preprepare.Round.IsZero() || v.PendingRequest != nil || v.LockedBlock != nil || !v.PreprepareSent.IsZero() {
+					t.Fatalf("state %s: %+v", when, v)
+				}
+			}
+			check("after the round timeout")
+			if got := buildsFor(n.app, view(10, 1)); got != 1 {
+				t.Fatalf("build requests for (10, 1) after the round change: %d", got)
+			}
+			n.crash()
+			n.net.sent = nil
+			n.boot()
+			if info := n.r.LastReplay(); !info.Replayed || info.Stopped != "" || info.Records == 0 {
+				t.Fatalf("replay %+v", info)
+			}
+			check("after the replay")
+			if got := buildsFor(n.app, view(10, 1)); got != 2 {
+				t.Fatalf("build requests for (10, 1) after the replay: %d, want 2", got)
+			}
+			// The builder answers and the round changes of round 1 reach a
+			// quorum with the node's own: it proposes its block.
+			b1 := block(t, 10, 1, k.addrs[1], codec.BlockHash(n.chain.head))
+			n.r.Submit(b1)
+			n.r.Pump()
+			for _, i := range []int{0, 2} {
+				n.deliver(i, codec.CodeRoundChange, k.sign(t, i, &codec.Message{Code: codec.CodeRoundChange, View: view(10, 1)}, nil))
+			}
+			sent := preprepares(t, n, view(10, 1))
+			if len(sent) != 1 || codec.BlockHash(sent[0].Proposal.Header) != codec.BlockHash(b1.Header) {
+				t.Fatalf("PRE-PREPAREs of (10, 1) sent after the replay: %d", len(sent))
+			}
+		})
+	}
+}
+
+// TestReplayDoesNotRebuildAfterRoundProposal: the proposer of round 1 that
+// keeps the PRE-PREPARE of round 0 and already proposed in round 1 is not
+// asked for another block after the replay, so it cannot propose a second
+// block in round 1. Its own PRE-PREPARE is deferred as a future block, so
+// the core stays in AcceptRequest without a pending request.
+func TestReplayDoesNotRebuildAfterRoundProposal(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags consensus.ImprovementSet
+	}{
+		{"default", 0},
+		{"deferred validator start", consensus.ImprovementSet(0).With(consensus.DeferValidatorStart)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newKeys(t, 4)
+			n := newTNode(t, k, 1)
+			n.opts.Improvements = n.opts.Improvements | tc.flags
+			n.boot()
+			b0 := block(t, 10, 0, k.addrs[0], codec.BlockHash(n.chain.head))
+			n.deliver(0, codec.CodePreprepare, k.preprepare(t, 0, view(10, 0), b0))
+			n.advance(3 * time.Second)
+			// The round changes of the peers carry a prepared certificate of
+			// the block of round 0, which the proposer of round 1 proposes
+			// again; the chain holds that block as a future block now.
+			n.chain.future[codec.BlockHash(b0.Header)] = time.Hour
+			var prepares []*codec.Message
+			for _, i := range []int{0, 2, 3} {
+				m, err := codec.DecodeMessage(codec.CodePrepare, k.vote(t, i, codec.CodePrepare, view(10, 0), b0))
+				if err != nil {
+					t.Fatal(err)
+				}
+				prepares = append(prepares, m)
+			}
+			round := types.Round{}
+			for _, i := range []int{0, 2} {
+				m := &codec.Message{Code: codec.CodeRoundChange, View: view(10, 1), PreparedRound: &round, PreparedBlock: b0, PreparedDigest: codec.BlockHash(b0.Header), Prepares: prepares}
+				n.deliver(i, codec.CodeRoundChange, k.sign(t, i, m, nil))
+			}
+			if sent := preprepares(t, n, view(10, 1)); len(sent) != 1 || codec.BlockHash(sent[0].Proposal.Header) != codec.BlockHash(b0.Header) {
+				t.Fatalf("PRE-PREPAREs of (10, 1) sent: %d", len(sent))
+			}
+			check := func(when string) {
+				t.Helper()
+				v := n.r.Vars()
+				if v == nil || v.View.Cmp(view(10, 1)) != 0 || v.State != consensus.AcceptRequest || v.Preprepare == nil ||
+					!v.Preprepare.Round.IsZero() || v.PendingRequest != nil || v.LockedBlock != nil || v.PreprepareSent.Cmp(v.View.Round) != 0 {
+					t.Fatalf("state %s: %+v", when, v)
+				}
+			}
+			check("after the proposal")
+			n.crash()
+			n.net.sent = nil
+			n.boot()
+			if info := n.r.LastReplay(); !info.Replayed || info.Stopped != "" || info.Records == 0 {
+				t.Fatalf("replay %+v", info)
+			}
+			check("after the replay")
+			if got := buildsFor(n.app, view(10, 1)); got != 1 {
+				t.Fatalf("build requests for (10, 1) after the replay: %d, want 1", got)
+			}
+			if len(n.events.kinds(event.BuildRequest)) != 0 || len(preprepares(t, n, view(10, 1))) != 0 {
+				t.Fatal("the replayed run asked for another block or proposed again")
+			}
+		})
 	}
 }
