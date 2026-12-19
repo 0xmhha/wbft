@@ -130,8 +130,10 @@ func validatorsAt(chain types.ChainReader, cfg *types.Config, n types.Height, pa
 // lookup walks back from the parent of n, first through parents (last
 // element first) and then through stored headers. Every header must match
 // the expected parent hash and index. A missing or disconnected header is
-// ErrUnknownAncestor; an undecodable extra is its decoding error; an epoch
-// header without EpochInfo is ErrEpochInfoNil.
+// ErrUnknownAncestor, with the cause ErrAncestorNotStored when no header
+// with the hash looked up is stored (MissingAncestor); an undecodable extra
+// is its decoding error; an epoch header without EpochInfo is
+// ErrEpochInfoNil.
 //
 // Block 1 is governed by the EpochInfo of the genesis header.
 //
@@ -162,7 +164,7 @@ func epochInfoFor(chain types.ChainReader, cfg *types.Config, n types.Height, pa
 			block = chain.Header(parentHash, parentNumber)
 		}
 		if block == nil {
-			return types.Height{}, nil, ErrUnknownAncestor
+			return types.Height{}, nil, MissingAncestor(chain, parentHash)
 		}
 		index := block.Number.RefLow64() //wbft:low64 HH-44
 		if !canonicalFirst && (index != parentNumber || codec.BlockHash(block) != parentHash) {
@@ -177,6 +179,19 @@ func epochInfoFor(chain types.ChainReader, cfg *types.Config, n types.Height, pa
 		parentHash, parentNumber = block.ParentHash, index-1
 	}
 	return extractEpochInfo(block)
+}
+
+// MissingAncestor is the error of a lookup that did not find the header
+// with hash at the expected number: ErrUnknownAncestor, with the cause
+// ErrAncestorNotStored when no header with that hash is stored at all. A
+// header with that hash stored at another number means that the number
+// looked up, the number of the header being verified less one, is wrong,
+// which does not depend on what this node stores.
+func MissingAncestor(chain types.ChainReader, hash types.Hash) error {
+	if chain.HeaderByHash(hash) != nil {
+		return ErrUnknownAncestor
+	}
+	return NotStored(ErrUnknownAncestor)
 }
 
 // GoverningEpochInfo returns the EpochInfo that governs h: the genesis header

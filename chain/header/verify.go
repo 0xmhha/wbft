@@ -44,6 +44,10 @@ import (
 // parent is ErrUnknownAncestor and other failures of V0b are returned as they
 // are. For lower numbers Vp is V.
 //
+// A failure because the parent or another header of the lookup is not
+// stored by this node also matches ErrAncestorNotStored, whichever step
+// finds it; its class and text are unchanged.
+//
 // Spec: WBFT-HDR-070, WBFT-VAL-010
 func ValidatorsForVerifying(env *Env, h *types.Header, parents []*types.Header) (v, vp *validator.Set, err error) {
 	if env.Observation != nil {
@@ -78,7 +82,7 @@ func ValidatorsForVerifying(env *Env, h *types.Header, parents []*types.Header) 
 		parent, rest = parents[len(parents)-1], parents[:len(parents)-1]
 	}
 	if parent == nil {
-		return nil, nil, stepErr("V0b", "ErrUnknownAncestor", ErrUnknownAncestor)
+		return nil, nil, stepErr("V0b", "ErrUnknownAncestor", validator.MissingAncestor(env.Chain, h.ParentHash))
 	}
 	vp, err = env.validatorsAt(parent.Number, parent.ParentHash, rest)
 	if err != nil {

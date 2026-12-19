@@ -25,7 +25,10 @@ func epochProposalContext(env *Env, h *types.Header, parents []*types.Header) (b
 		return false, nil
 	}
 	parent := bitmapAncestor(env, parents, h.ParentHash)
-	if parent == nil || codec.BlockHash(parent) != h.ParentHash {
+	if parent == nil {
+		return false, stepErr("epoch_info", "ErrUnknownAncestor", validator.NotStored(ErrUnknownAncestor))
+	}
+	if codec.BlockHash(parent) != h.ParentHash {
 		return false, stepErr("epoch_info", "ErrUnknownAncestor", ErrUnknownAncestor)
 	}
 	next := parent.Number.AddUint64(1)

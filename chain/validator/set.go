@@ -34,7 +34,24 @@ var (
 	ErrNoProposerPolicy = errors.New("validator: no proposer policy configured")
 	ErrUnknownAncestor  = errors.New("unknown ancestor")
 	ErrEpochInfoNil     = errors.New("WBFT: epochInfo is nil")
+
+	// ErrAncestorNotStored is the cause of a failure in which a header
+	// that a lookup needs is neither among the supplied parents nor stored
+	// by this node. Such a failure depends on what the node stores, not on
+	// the header being verified. It is never returned alone: NotStored
+	// attaches it to the failure's own error.
+	ErrAncestorNotStored = errors.New("ancestor not stored")
 )
+
+// NotStored returns err with the cause ErrAncestorNotStored. errors.Is
+// matches both, and the text is that of err, so the error class and the
+// recorded text of the failure stay the same.
+func NotStored(err error) error { return &notStoredError{err: err} }
+
+type notStoredError struct{ err error }
+
+func (e *notStoredError) Error() string   { return e.err.Error() }
+func (e *notStoredError) Unwrap() []error { return []error{e.err, ErrAncestorNotStored} }
 
 // Member is one entry of a validator set: an address and its BLS public key
 // as recorded (the key is not decoded here; a key that does not decode makes
