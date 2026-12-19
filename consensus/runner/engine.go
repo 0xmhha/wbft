@@ -83,6 +83,7 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 	replayed := false
 	var journalRecs []*journal.StepRec
 	var replayTimers [5]*consensus.ArmTimer
+	var replayBuild *consensus.RequestBuild
 	if plan != nil && len(plan.steps) > 0 {
 		core, recs, res := r.runReplayObserved(plan)
 		if res.err != nil && res.lastPartial && r.cfg.Core.RoundChangeRetry == nil && r.nextHeight == nil && !r.cfg.Core.Improvements.Has(consensus.BindPriorHead) {
@@ -104,6 +105,7 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 			r.lastGen = res.lastGen
 			r.lastOwn = res.lastOwn
 			replayTimers = res.timers
+			replayBuild = res.build
 			r.env.head = plan.head
 		}
 	}
@@ -172,6 +174,7 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 		if r.cfg.Core.RoundChangeRetry != nil && r.Halted() != nil {
 			return r.Halted()
 		}
+		r.restoreBuild(replayBuild)
 	}
 	r.lastHead.Store(r.env.head)
 	if p := r.nextHeight; p != nil {
@@ -421,6 +424,9 @@ type replayResult struct {
 	lastGen     [5]uint64
 	lastOwn     map[ownKey][]byte
 	timers      [5]*consensus.ArmTimer
+	// build is the last build request, the one of the round start that
+	// entered the current view.
+	build *consensus.RequestBuild
 }
 
 // runReplay feeds a plan to a new core: a Start from the boundary, then
@@ -464,6 +470,9 @@ func (r *Runner) runReplay(plan *replayPlan) (*consensus.State, []*journal.StepR
 				for _, k := range o.Kinds {
 					res.timers[k] = nil
 				}
+			case consensus.RequestBuild:
+				b := o
+				res.build = &b
 			}
 		}
 	}
@@ -626,6 +635,28 @@ func (r *Runner) afterReplayTimers(timers []*consensus.ArmTimer, snap *consensus
 			r.appendInternal(consensus.Message{Code: m.code, Payload: m.payload, Peer: r.cfg.Core.Self, RecvMono: r.d.Clock.Mono()}, "replay", 0)
 		}
 	}
+}
+
+// restoreBuild asks the builder again for the block of the current view
+// after a replay, which discarded the build request of the round start that
+// entered the view; without it a restarted proposer would not propose
+// before the round timeout. It does so only while that request is
+// unsatisfied: the core waits for a proposal in AcceptRequest, holds no
+// request and no PRE-PREPARE, has no lock and did not propose in a round
+// above 0. A proposer whose log holds its block or its proposal for the
+// view is not asked again. The request is not an output of a replayed
+// step: its event has no step and its wait runs from the current time.
+func (r *Runner) restoreBuild(build *consensus.RequestBuild) {
+	if build == nil || r.Halted() != nil {
+		return
+	}
+	v := r.core.Vars()
+	if v == nil || build.Height.Cmp(v.View.Sequence) != 0 || v.State != consensus.AcceptRequest ||
+		v.PendingRequest != nil || v.Preprepare != nil || v.LockedBlock != nil ||
+		!v.View.Round.IsZero() && v.PreprepareSent.Cmp(v.View.Round) >= 0 {
+		return
+	}
+	r.requestBuild(*build, nil)
 }
 
 // counted reports whether the core holds the node's own vote of code.
