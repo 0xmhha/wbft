@@ -246,8 +246,9 @@ func (r *Runner) restoreValidatorHistoryOutputs() {
 	if r.Halted() != nil || wait != nil || r.buildDone != nil {
 		return
 	}
+	// The request is not an output of a replayed step: its event has no
+	// step and is stamped at the current time.
 	if build := r.core.RestoreBuildRequest(); build != nil {
-		sc := &stepCtx{step: r.step, outs: []consensus.Output{*build}}
-		r.execute(sc)
+		r.requestBuild(*build, nil)
 	}
 }

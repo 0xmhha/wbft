@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -111,5 +112,83 @@ func TestReplayDoesNotRebuildAfterRequest(t *testing.T) {
 	}
 	if len(n.events.kinds(event.BuildRequest)) != 0 || len(n.net.own(codec.CodePreprepare)) != 0 {
 		t.Fatal("the replayed run asked for another block or proposed again")
+	}
+}
+
+// restoredBuildStamps checks the BUILD_REQUEST events written after the last
+// ENGINE_START: each has no step and is stamped at or after the engine start.
+// It returns their number.
+func restoredBuildStamps(t *testing.T, l *eventLog) int {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	start := -1
+	for i, rec := range l.recs {
+		if rec.Kind == event.EngineStart {
+			start = i
+		}
+	}
+	if start < 0 {
+		t.Fatal("no ENGINE_START")
+	}
+	builds := 0
+	for i := start + 1; i < len(l.recs); i++ {
+		if l.recs[i].Kind != event.BuildRequest {
+			continue
+		}
+		builds++
+		at, began := l.stamps[i], l.stamps[start]
+		if at.Step != nil || at.Mono < began.Mono || at.Wall.Before(began.Wall) {
+			t.Errorf("BUILD_REQUEST stamped %+v (with step: %v), ENGINE_START at %+v", at, at.Step != nil, began)
+		}
+	}
+	return builds
+}
+
+// TestValidatorHistoryRestoredBuildStamp: under the validator history
+// profile, a restart that replays the log of the current height asks the
+// builder again for the block of the current view. The request is not an
+// output of a replayed step, so its event has no step and is stamped at the
+// current time: after the ENGINE_START of the new run, not at the zero
+// moment of a new runner or at the moment the previous run stopped.
+func TestValidatorHistoryRestoredBuildStamp(t *testing.T) {
+	k := newKeys(t, 4)
+	n := newTNode(t, k, 0)
+	n.opts.Improvements = n.opts.Improvements.With(consensus.DeferValidatorStart)
+	n.boot()
+	t.Cleanup(func() { closeValidatorHistoryNode(t, n) })
+	if got := buildsFor(n.app, view(10, 0)); got != 1 {
+		t.Fatalf("build requests for (10, 0) after the first start: %d", got)
+	}
+	// A process restart: a new runner replays the log.
+	closeValidatorHistoryNode(t, n)
+	n.clock.advance(n.clock.now + time.Second)
+	n.boot()
+	if info := n.r.LastReplay(); !info.Replayed {
+		t.Fatalf("replay %+v", info)
+	}
+	if got := buildsFor(n.app, view(10, 0)); got != 2 {
+		t.Fatalf("build requests for (10, 0) after the restart: %d, want 2", got)
+	}
+	if got := restoredBuildStamps(t, n.events); got != 1 {
+		t.Fatalf("BUILD_REQUEST events of the restarted run: %d", got)
+	}
+	// An engine restart of the same runner replays the log again.
+	if err := n.r.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	n.clock.advance(n.clock.now + time.Second)
+	if err := n.r.Start(context.Background(), n.chain.head.Number.AddUint64(1)); err != nil {
+		t.Fatal(err)
+	}
+	n.r.Pump()
+	if info := n.r.LastReplay(); !info.Replayed {
+		t.Fatalf("replay %+v", info)
+	}
+	if got := buildsFor(n.app, view(10, 0)); got != 3 {
+		t.Fatalf("build requests for (10, 0) after the engine restart: %d, want 3", got)
+	}
+	if got := restoredBuildStamps(t, n.events); got != 1 {
+		t.Fatalf("BUILD_REQUEST events of the restarted engine: %d", got)
 	}
 }
