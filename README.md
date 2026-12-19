@@ -682,8 +682,8 @@ v3.0 ([COPYING](COPYING)).
 Chain-level rules come only from the genesis chain configuration's
 `wbftRules.consensusRules`. The supported keys are `rejectNumberJump`,
 `minimalSealerBitmap`, `stableCandidateSort`, `firstProposerDiligenceCap`,
-`committedEpochDiligence`, `replayPerBlockPolicy`, `epochInfoInProposal` and
-`blsRandao`. Each key is disabled when missing or null; a
+`committedEpochDiligence`, `replayPerBlockPolicy`, `epochInfoInProposal`,
+`blsRandao` and `roundChangeDomain`. Each key is disabled when missing or null; a
 non-negative JSON integer sets its activation height. Node profiles and local options do not override
 these values. Unknown consensus or feature rule keys refuse startup.
 

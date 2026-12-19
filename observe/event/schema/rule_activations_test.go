@@ -6,7 +6,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -128,5 +130,35 @@ func TestRuleActivationsCoverTypesRules(t *testing.T) {
 	}
 	if err := s.Validate(buf.Bytes()); err != nil {
 		t.Errorf("start event with every rule: %v\n%s", err, buf.Bytes())
+	}
+}
+
+// TestReadmeChainRuleKeysCoverTypesRules: the "Chain rules" section of the
+// README names exactly the rules that types declares as the supported keys.
+// A rule added to types without a README entry fails here.
+func TestReadmeChainRuleKeysCoverTypesRules(t *testing.T) {
+	declared := declaredRules(t)
+	readme, err := os.ReadFile("../../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The key list runs from "The supported keys are" to the first period
+	// that ends the sentence; every key in it is a backquoted name.
+	text := string(readme)
+	start := strings.Index(text, "The supported keys are ")
+	if start < 0 {
+		t.Fatal(`README: "The supported keys are" not found`)
+	}
+	end := strings.Index(text[start:], ". ")
+	if end < 0 {
+		t.Fatal("README: end of the supported keys sentence not found")
+	}
+	var listed []string
+	for _, m := range regexp.MustCompile("`([A-Za-z]+)`").FindAllStringSubmatch(text[start:start+end], -1) {
+		listed = append(listed, m[1])
+	}
+	slices.Sort(listed)
+	if !slices.Equal(listed, declared) {
+		t.Errorf("README supported keys %v\ntypes rules %v", listed, declared)
 	}
 }
