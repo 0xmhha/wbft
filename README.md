@@ -1396,6 +1396,29 @@ decoding rules, which an honest peer of another implementation may not share.
 The count of a peer is kept across a reconnect. Header, message and vote rules
 are unchanged; the setting departs from WBFT-NET-044.
 
+### Ignoring high-S signatures on receipt
+
+`require_low_s_messages` is a default-off local setting. Signature recovery
+accepts an S above n/2 (WBFT-CRYPTO-014), so anyone who received a message can
+turn its signature `(R, S, V)` into `(R, n-S, V^1)`. The copy recovers the same
+signer but has other bytes, so the duplicate rules, which compare bytes, do not
+catch it, and on the receive queue it replaces the original in its slot. With
+the setting, a received message whose outer signature has a high S is
+ignored (`MSG_OUTCOME` with check `prefilter` and reason `high_s`) after its
+signatures are recovered and before the round window, on the receive queue,
+and is not admitted to the next-height lane. Next-height entries restored from
+the WAL were admitted under the options of their run and are not checked
+again. The failure is not recorded in the receive-failure cache. The journal
+check of the receive queue applies the setting from the recorded core options.
+
+Honest signers produce only low-S signatures (`ecdsa.Sign`), so the setting
+drops only such copies and the messages of a faulty signer. It applies to the
+outer signature only: the PREPAREs and ROUND-CHANGEs inside a PRE-PREPARE or
+ROUND-CHANGE and the header signatures keep the acceptance rule, because an
+honest proposer may carry a member as it received it. `RecoverAddress` and the
+conformance vectors are unchanged. The setting departs from WBFT-CRYPTO-014
+and WBFT-MSG-003 for the outer signature.
+
 ### Dropping legacy frames on receipt
 
 `drop_legacy_inbound` is a default-off local setting. A received legacy `0x11`

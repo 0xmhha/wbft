@@ -138,3 +138,64 @@ func TestPrivateKeyBounds(t *testing.T) {
 		t.Errorf("key 1: %v", err)
 	}
 }
+
+// The signatures of the conformance vectors crypto/ecdsa_recover/valid_key0,
+// high_s_twin and len64, copied verbatim: both 65-byte signatures recover the
+// signer of key 0 over "wbft"; the second has a high S.
+const (
+	vectorLowS  = "20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce3565182fbdf4d2e6a7f69491e35053b331f003523e36f6acddf45b22bbedb3757c00"
+	vectorHighS = "20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce359ae7d0420b2d1958096b6e1cafac4ccccaab8aa87851f35dcb773bd0e282cbc501"
+	vectorLen64 = "20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce3565182fbdf4d2e6a7f69491e35053b331f003523e36f6acddf45b22bbedb3757c"
+)
+
+// Signatures of further crypto/ecdsa_recover vectors, copied verbatim: R or S
+// out of range, recovery bytes 4 and 27 (refused by RecoverAddress), recovery
+// byte 2 with a low S, and S = n-1 (a high S that recovers some key).
+var vectorRanges = map[string]struct {
+	sig  string
+	want error
+}{
+	"r_zero":      {"000000000000000000000000000000000000000000000000000000000000000065182fbdf4d2e6a7f69491e35053b331f003523e36f6acddf45b22bbedb3757c00", ErrInvalidSignature},
+	"s_zero":      {"20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce35000000000000000000000000000000000000000000000000000000000000000000", ErrInvalidSignature},
+	"r_eq_n":      {"fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd036414165182fbdf4d2e6a7f69491e35053b331f003523e36f6acddf45b22bbedb3757c00", ErrInvalidSignature},
+	"s_eq_n":      {"20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce35fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd036414100", ErrInvalidSignature},
+	"v4":          {"20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce3565182fbdf4d2e6a7f69491e35053b331f003523e36f6acddf45b22bbedb3757c04", ErrInvalidSignature},
+	"v27":         {"20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce3565182fbdf4d2e6a7f69491e35053b331f003523e36f6acddf45b22bbedb3757c1b", ErrInvalidSignature},
+	"v2":          {"20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce3565182fbdf4d2e6a7f69491e35053b331f003523e36f6acddf45b22bbedb3757c02", nil},
+	"s_n_minus_1": {"20a777b74c9e9838257309f91fd348d53485fb0bedbdcabf4a41faeb17b8ce35fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd036414000", ErrHighS},
+}
+
+// RequireLowS accepts the low-S signature, refuses its high-S twin, which
+// RecoverAddress accepts, and refuses a signature outside the ranges of
+// RecoverAddress with ErrInvalidSignature, not ErrHighS.
+func TestRequireLowS(t *testing.T) {
+	decode := func(s string) []byte {
+		b, err := hex.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	low, high, short := decode(vectorLowS), decode(vectorHighS), decode(vectorLen64)
+	if err := RequireLowS(low); err != nil {
+		t.Errorf("low S: %v", err)
+	}
+	if err := RequireLowS(high); !errors.Is(err, ErrHighS) {
+		t.Errorf("high S: %v", err)
+	}
+	if err := RequireLowS(short); !errors.Is(err, ErrInvalidSignature) {
+		t.Errorf("64 bytes: %v", err)
+	}
+	for name, c := range vectorRanges {
+		if err := RequireLowS(decode(c.sig)); err != c.want {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+	// Recovery itself is unchanged: both recover the same signer.
+	k := key0(t)
+	for _, sig := range [][]byte{low, high} {
+		if a, err := RecoverDataSigner([]byte("wbft"), sig); err != nil || a != Address(k) {
+			t.Errorf("recover %x: %x %v", sig[32:33], a, err)
+		}
+	}
+}

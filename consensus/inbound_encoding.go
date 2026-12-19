@@ -1,0 +1,30 @@
+package consensus
+
+import (
+	"errors"
+
+	"github.com/0xmhha/wbft/codec"
+	"github.com/0xmhha/wbft/crypto/ecdsa"
+)
+
+// CheckInboundSignature applies the optional receive rules that need only the
+// recovered outer signature sig of a received message. It returns the reason
+// of the first rule that fails ("high_s" for require_low_s_messages) and
+// false, or "" and true. A signature that recovery would refuse is not this
+// function's concern and passes.
+func CheckInboundSignature(set ImprovementSet, sig []byte) (string, bool) {
+	if set.Has(RequireLowSMessages) && errors.Is(ecdsa.RequireLowS(sig), ecdsa.ErrHighS) {
+		return "high_s", false
+	}
+	return "", true
+}
+
+// CheckInboundEncoding applies the optional receive rules on the outer form
+// of a received message after its signatures were recovered: payload is the
+// received encoding and m its decoded message. It returns what
+// CheckInboundSignature returns for the outer signature. Justification
+// members are not checked: an honest proposer may carry them as it received
+// them.
+func CheckInboundEncoding(set ImprovementSet, payload []byte, m *codec.Message) (string, bool) {
+	return CheckInboundSignature(set, m.Signature)
+}
