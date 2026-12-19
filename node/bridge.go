@@ -50,6 +50,10 @@ type chainView struct {
 	// checkpoint is node.Config.Checkpoint, applied to header-only
 	// verification.
 	checkpoint *types.Checkpoint
+	// badBlock answers the bad-block queries of the core and of the
+	// proposal check P2: the application's IsBadBlockExceptLocal with
+	// ignore_local_bad_blocks, nil for its IsBadBlock.
+	badBlock func(types.Hash) bool
 }
 
 var _ runner.Chain = (*chainView)(nil)
@@ -58,7 +62,7 @@ var _ runner.Chain = (*chainView)(nil)
 // verification for the cache miss counter (preprepare, header_only), and
 // "" counts nothing (building, whose miss service.snapshot counts).
 func (c *chainView) env(context string) *header.Env {
-	env := &header.Env{Config: c.cfg, Chain: c.a, BadBlock: c.a.IsBadBlock, PartB: c.a, Snapshots: c.snapshots(context), Now: c.now, UseFutureTimeAllowance: c.futureTimeAllowance, CheckEpochInfoPresence: c.checkEpochInfoPresence,
+	env := &header.Env{Config: c.cfg, Chain: c.a, BadBlock: c.IsBadBlock, PartB: c.a, Snapshots: c.snapshots(context), Now: c.now, UseFutureTimeAllowance: c.futureTimeAllowance, CheckEpochInfoPresence: c.checkEpochInfoPresence,
 		Checkpoint: c.checkpoint}
 	if c.observation != nil {
 		env.Observation = c.observation
@@ -189,7 +193,13 @@ func (l *heightLog) first(n types.Height) bool {
 	return true
 }
 
-func (c *chainView) IsBadBlock(h types.Hash) bool { return c.a.IsBadBlock(h) }
+// IsBadBlock answers the core and the proposal check P2.
+func (c *chainView) IsBadBlock(h types.Hash) bool {
+	if c.badBlock != nil {
+		return c.badBlock(h)
+	}
+	return c.a.IsBadBlock(h)
+}
 
 // appDriver passes the runner's build requests and decided blocks to the
 // application. It implements runner.App.

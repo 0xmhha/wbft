@@ -1445,6 +1445,46 @@ not checked, because an honest proposer may carry a member as it received it.
 The setting departs from WBFT-MSG-032 and WBFT-ENC-090 for the outer
 ROUND-CHANGE.
 
+### Ignoring bad-block records of local causes
+
+`ignore_local_bad_blocks` is a default-off local setting. The application
+records a block as bad when its import fails (WBFT-APP-004), and the node reads
+that record in three places: the proposal check P2 rejects a proposal with the
+hash (WBFT-HDR-061), a round change releases a prepared block with the hash
+(WBFT-SM-024), and the commit watchdog leaves the decided view once the decided
+block is bad. Some records depend on the node rather than on the block: the
+parent was not stored when the block arrived, the block was in the future by
+the local clock, the node was stopping, or state was not available. Another
+honest node may hold no such record, and the record stays after the block was
+imported. With the setting, the three places read only the records whose cause
+the application does not report as local (`app.LocalBadBlocks`,
+`IsBadBlockExceptLocal`). A record of a defect of the block (header, body,
+execution, state or a banned hash) and a record without a known cause are read
+as before, so a decided block that every node fails to import is still not
+decided again (WBFT-APP-100). The node refuses to start with `ErrConfig` when
+the application does not implement `app.LocalBadBlocks` or reports through
+`ReportsLocalBadBlocks` that it does not record the causes. `IsBadBlock`,
+`recorded_bad` of import failures and the RPC output are unchanged.
+
+A skipped record leaves its condition to the later steps of the proposal check,
+which evaluate the parent and the time again when the block is proposed again,
+so a block that still fails them is still refused. A prepared block whose
+import failed for a local reason stays locked, as at a node that prepared it
+but did not commit it, and it can be decided again once the condition is gone.
+With `commit_watchdog`, a failed import of the decided block ends the wait at
+the next round timeout whatever its record: the node starts round r+1 with its
+ROUND-CHANGE, as after the round timeout of the default behavior. Otherwise the
+monitor would wait for a bad-block result that does not come and the node would
+stay in the decided view. Before the import result arrives, the monitor waits
+as it does for a block that is not bad.
+
+Enable the setting on every validator. If a local failure hits several nodes
+at once and no node imports the block, nodes with the setting keep the lock
+while nodes without it release it, and the height can stall, as it can when
+nodes that only prepared the block keep their lock in the default behavior.
+The setting departs from WBFT-HDR-061, WBFT-SM-024, WBFT-SEC-081 and
+WBFT-APP-100 for local records only.
+
 ### Dropping legacy frames on receipt
 
 `drop_legacy_inbound` is a default-off local setting. A received legacy `0x11`

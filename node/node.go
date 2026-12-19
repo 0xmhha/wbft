@@ -189,6 +189,11 @@ func New(cfg Config, d Deps) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	if improvements.Has(consensus.IgnoreLocalBadBlocks) {
+		if lb, ok := d.App.(app.LocalBadBlocks); !ok || !lb.ReportsLocalBadBlocks() {
+			return nil, fmt.Errorf("%w: %s needs an application that records which bad blocks failed for a reason local to the node", ErrConfig, consensus.IgnoreLocalBadBlocks)
+		}
+	}
 	if cfg.ValidatorHistory != nil && !improvements.Has(consensus.DeferValidatorStart) {
 		return nil, fmt.Errorf("%w: validator history requires defer_validator_start", ErrConfig)
 	}
@@ -436,6 +441,9 @@ func (n *Node) start(ctx context.Context) error {
 	n.view = &chainView{a: n.d.App, cfg: cfg, snaps: n.snaps, now: n.clock.Now, rej: rej, log: n.log, misses: n.cacheMisses, oversized: n.oversized, oversizedLog: &heightLog{}, emit: n.emit,
 		futureTimeAllowance: n.coreImprovements.Has(consensus.UseFutureTimeAllowance), checkEpochInfoPresence: n.coreImprovements.Has(consensus.CheckEpochInfoPresence), observation: observation,
 		checkpoint: n.cfg.Checkpoint}
+	if n.coreImprovements.Has(consensus.IgnoreLocalBadBlocks) {
+		n.view.badBlock = n.d.App.(app.LocalBadBlocks).IsBadBlockExceptLocal // checked by New
+	}
 	n.valMetrics.attach(n.d.App, n.view.ValidatorsAt, func(h types.Height) time.Duration {
 		return time.Duration(cfg.ConfigAt(h).BlockPeriodSeconds) * time.Second //nolint:gosec // seconds of a config
 	}, func(h types.Height) uint64 { return cfg.ConfigAt(h).EpochLength })

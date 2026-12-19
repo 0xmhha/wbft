@@ -284,6 +284,20 @@ const (
 	// the ROUND-CHANGEs inside a PRE-PREPARE are accepted as before. It
 	// departs from WBFT-MSG-032 and WBFT-ENC-090 for the outer message.
 	RequireCanonicalRoundChanges
+	// IgnoreLocalBadBlocks reads only the bad-block records whose cause the
+	// application does not report as local to this node (a parent that is
+	// not stored, the local clock, a stopped service, unavailable state) in
+	// the proposal check P2, the release of a bad prepared block on round
+	// change and the commit watchdog. The node passes the application's
+	// answer as Env.IsBadBlock. A record whose cause is a defect of the
+	// block (header, body, execution, state or a banned hash) is read as
+	// before, so a decided block that every node fails to import is still
+	// not decided again. With WatchCommittedImport, a failed import of the
+	// decided block ends the wait at the next round timeout whatever its
+	// record, as the round timeout of the reference does. It departs from
+	// WBFT-HDR-061, WBFT-SM-024, WBFT-SEC-081 and WBFT-APP-100 for local
+	// records only.
+	IgnoreLocalBadBlocks
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -332,6 +346,7 @@ var improvementNames = [...]string{
 	PauseOnResync:                "pause_on_resync",
 	RequireLowSMessages:          "require_low_s_messages",
 	RequireCanonicalRoundChanges: "require_canonical_round_changes",
+	IgnoreLocalBadBlocks:         "ignore_local_bad_blocks",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.
@@ -428,7 +443,8 @@ type Env interface {
 	// fails with an error that wraps header.ErrFutureBlock and returns the
 	// time to wait.
 	ValidateProposal(b *types.Block) (future time.Duration, err error)
-	// IsBadBlock reports whether the application marked the block as bad.
+	// IsBadBlock reports whether the application marked the block as bad;
+	// with IgnoreLocalBadBlocks, the records of local causes are left out.
 	IsBadBlock(h types.Hash) bool
 	// CommitHeader writes the seals and the round into the header of b
 	// (header.CommitHeader) and returns the sealed block; its failure is the

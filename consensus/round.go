@@ -367,7 +367,12 @@ func (st *step) onTimeout(t Timeout) {
 				st.startNewRound(types.Round{}, causeNewHead)
 				return
 			}
-			if !st.env.IsBadBlock(*s.cur.importHash) {
+			// With IgnoreLocalBadBlocks a block whose import failed for a
+			// local reason is not bad here, so a failed import ends the
+			// wait by itself: nothing is left to wait for. IsBadBlock is
+			// still asked first, as without the option.
+			failed := s.opt.Improvements.Has(IgnoreLocalBadBlocks) && s.cur.importFailed
+			if !st.env.IsBadBlock(*s.cur.importHash) && !failed {
 				st.startRoundTimer()
 				return
 			}
@@ -438,6 +443,7 @@ func (st *step) onCommitResult(result CommitResult) {
 		}
 		return
 	}
+	s.cur.importFailed = true
 	if !s.opt.Improvements.Has(AdvanceOnCommitFailure) {
 		return
 	}

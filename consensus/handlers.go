@@ -325,6 +325,7 @@ func (st *step) decide() bool {
 		hash := blockHash(blk)
 		s.cur.importHash = &hash
 		s.cur.importResultSeen = false
+		s.cur.importFailed = false
 	}
 	if s.opt.Improvements.Has(WatchCommittedImport) {
 		st.startRoundTimer()

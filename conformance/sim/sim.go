@@ -136,6 +136,19 @@ type AppModel struct {
 	// decision. A node records such a block as bad when its import fails,
 	// so the bad-block rule releases the lock in the next round change.
 	FailedImports []FailedImport
+	// LocalFailedImports makes the blocks a proposer builds at a height
+	// fail their first import at every node for a reason local to the
+	// node. The node records such a block as a bad block of a local cause,
+	// which a node with ignore_local_bad_blocks does not read, and a later
+	// import of the block succeeds.
+	LocalFailedImports []LocalFailedImport
+}
+
+// LocalFailedImport names a proposer and a height whose blocks fail their
+// first import at every node for a local reason.
+type LocalFailedImport struct {
+	Height   uint64
+	Proposer types.Address
 }
 
 // FailedImport names a proposer and a height whose blocks fail import, and
@@ -642,6 +655,11 @@ func newSimulation(sc Scenario) (*simulation, error) {
 				}
 			}
 			for _, bad := range sc.App.FailedImports {
+				if bad.Proposer == v.address {
+					return nil, fmt.Errorf("%w: sealing profile requires empty proposals", ErrScenario)
+				}
+			}
+			for _, bad := range sc.App.LocalFailedImports {
 				if bad.Proposer == v.address {
 					return nil, fmt.Errorf("%w: sealing profile requires empty proposals", ErrScenario)
 				}

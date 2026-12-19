@@ -33,6 +33,10 @@ var importFail = []byte("wbft-sim-import-fail")
 // errImportFail is the import failure of a block carrying importFail.
 var errImportFail = errors.New("sim: block import failed")
 
+// localImportFail is the transaction that makes the first import of a
+// block fail at every node for a reason local to the node.
+var localImportFail = []byte("wbft-sim-local-import-fail")
+
 // hasTx reports whether the transaction list of body holds tx.
 func hasTx(body types.BodyRaw, tx []byte) bool {
 	if len(body) == 0 {
@@ -61,6 +65,8 @@ type app struct {
 	chain   *memChain
 	snaps   map[types.Hash]*source.AuthoritySnapshot
 	bad     map[types.Hash]bool
+	// local holds the bad blocks recorded for a reason local to the node.
+	local   map[types.Hash]bool
 	pending map[uint64]*types.Block
 	gen     int // import generation; pending imports of an earlier one are dropped
 	// importing is set while a reported commit import is in flight; a clean
@@ -70,7 +76,7 @@ type app struct {
 
 func newApp(n *node) *app {
 	a := &app{n: n, chain: newMemChain(n.s.genesis), snaps: map[types.Hash]*source.AuthoritySnapshot{},
-		bad: map[types.Hash]bool{}, pending: map[uint64]*types.Block{}}
+		bad: map[types.Hash]bool{}, local: map[types.Hash]bool{}, pending: map[uint64]*types.Block{}}
 	switch n.spec.BuildQueuePolicy {
 	case BuildQueueSerial:
 		a.serial = newSerialBuilder(a)
@@ -152,8 +158,14 @@ func (a *app) ValidateProposal(b *types.Block) (time.Duration, error) {
 	return d, err
 }
 
-// IsBadBlock implements runner.Chain.
-func (a *app) IsBadBlock(h types.Hash) bool { return a.bad[h] }
+// IsBadBlock implements runner.Chain. A node with ignore_local_bad_blocks
+// does not read the records of a local cause.
+func (a *app) IsBadBlock(h types.Hash) bool {
+	if a.local[h] && a.n.spec.Options.Improvements.Has(consensus.IgnoreLocalBadBlocks) {
+		return false
+	}
+	return a.bad[h]
+}
 
 // randao signs the randao data with the node's signer.
 type randao struct {
@@ -240,6 +252,13 @@ func (a *app) build(head *types.Header) (*types.Block, error) {
 	for _, bp := range s.sc.App.FailedImports {
 		if bp.Proposer == a.n.v.address && n.CmpUint64(bp.Height) == 0 {
 			if txs, err = rlp.Encode([][]byte{importFail}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, bp := range s.sc.App.LocalFailedImports {
+		if bp.Proposer == a.n.v.address && n.CmpUint64(bp.Height) == 0 {
+			if txs, err = rlp.Encode([][]byte{localImportFail}); err != nil {
 				return nil, err
 			}
 		}
@@ -374,10 +393,14 @@ func (a *app) scheduleImport(b *types.Block, path string) error {
 func (a *app) importBlock(b *types.Block, path string) error {
 	s := a.n.s
 	h := index(b.Header)
-	if hasTx(b.Body, importFail) {
-		// The block fails import whenever it is imported, also when a
-		// repeated finalize arrives after the height was decided otherwise.
-		a.bad[codec.BlockHash(b.Header)] = true
+	hash := codec.BlockHash(b.Header)
+	if local := hasTx(b.Body, localImportFail) && !a.bad[hash]; local || hasTx(b.Body, importFail) {
+		// An importFail block fails import whenever it is imported, also
+		// when a repeated finalize arrives after the height was decided
+		// otherwise. A localImportFail block fails its first import only,
+		// and its record is of a local cause.
+		a.bad[hash] = true
+		a.local[hash] = local
 		delete(a.pending, h)
 		if a.n.r != nil && a.n.alive {
 			// What a node records for an application's OnImportFailed.
