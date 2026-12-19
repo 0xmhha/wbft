@@ -154,7 +154,7 @@ func (st *step) startNewRound(round types.Round, cause string) bool {
 		HeadTime:    last.Time,
 		BlockPeriod: s.config(last.Number.AddUint64(1)).BlockPeriodSeconds,
 	}
-	if s.opt.Improvements.Has(DeferValidatorStart) {
+	if s.tracksBuild() {
 		s.validatorBuild = &build
 		s.validatorBuildView = newView
 	}

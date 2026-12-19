@@ -383,17 +383,17 @@ func (n *tnode) boot() {
 	}
 	var s *privval.FileSigner
 	var err error
-	if n.signerSources == nil {
+	if n.signerSources == nil && n.opts.RoundChangeDomain == nil {
 		s, err = privval.NewKeySigner(n.fs, nil, n.k.secret[n.self], "/pv/state")
 	} else {
-		s, err = privval.NewKeySignerWithOptions(privval.Options{FS: n.fs, Sources: n.signerSources}, n.k.secret[n.self], "/pv/state")
+		s, err = privval.NewKeySignerWithOptions(privval.Options{FS: n.fs, Sources: n.signerSources, RoundChangeDomain: n.opts.RoundChangeDomain}, n.k.secret[n.self], "/pv/state")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	n.signer = s
 	openWAL := wal.Open
-	if n.opts.Improvements.Has(consensus.DeferValidatorStart) {
+	if n.opts.Improvements.Has(consensus.DeferValidatorStart) || n.opts.RoundChangeDomain != nil {
 		openWAL = wal.OpenStrict
 	}
 	log, _, err := openWAL(n.fs, "/wal", wal.Options{})
@@ -405,7 +405,7 @@ func (n *tnode) boot() {
 	if n.dedupTransport != nil {
 		out = n.dedupTransport
 	}
-	options := transport.DedupOptions{Self: n.k.addrs[n.self], RoundChangeRetry: n.opts.RoundChangeRetry != nil}
+	options := transport.DedupOptions{Self: n.k.addrs[n.self], RoundChangeRetry: n.opts.RoundChangeRetry != nil, RoundChangeDomain: n.opts.RoundChangeDomain}
 	if n.dedupOptions != nil {
 		options = *n.dedupOptions
 	}

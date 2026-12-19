@@ -341,3 +341,44 @@ func TestReplayDoesNotRebuildAfterRoundProposal(t *testing.T) {
 		})
 	}
 }
+
+// TestRoundChangeDomainReplayRequestsBuildOfCurrentView: under the
+// round-change domain profile without the deferred validator start, a
+// proposer that restarts in round 0 before it received its block replays
+// the log of the height and asks the builder again for the block of the
+// current view, as under the other profiles.
+func TestRoundChangeDomainReplayRequestsBuildOfCurrentView(t *testing.T) {
+	k := newKeys(t, 4)
+	// Validator 0 is the proposer of (10, 0).
+	n := newTNode(t, k, 0)
+	config, err := types.ParseChainConfig([]byte(`{"chainId":7,"anzeon":{"wbft":{"requestTimeoutSeconds":2,"blockPeriodSeconds":1,"epochLength":1099511627776,"proposerPolicy":0}},"wbftRules":{"consensusRules":{"roundChangeDomain":10}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain, err := types.DomainForConfig(config, types.Hash{1})
+	if err != nil || domain == nil {
+		t.Fatal("no round-change domain", err)
+	}
+	n.opts.Config, n.opts.RoundChangeDomain = config, domain
+	n.noJournal = true
+	n.boot()
+	t.Cleanup(func() { closeValidatorHistoryNode(t, n) })
+	if got := buildsFor(n.app, view(10, 0)); got != 1 {
+		t.Fatalf("build requests for (10, 0) after the first start: %d", got)
+	}
+	closeValidatorHistoryNode(t, n)
+	n.clock.advance(n.clock.now + time.Second)
+	n.boot()
+	if info := n.r.LastReplay(); !info.Replayed {
+		t.Fatalf("replay %+v", info)
+	}
+	if v := n.r.Vars(); v == nil || v.View.Cmp(view(10, 0)) != 0 || v.State != consensus.AcceptRequest || v.PendingRequest != nil {
+		t.Fatalf("replayed state %+v", v)
+	}
+	if got := buildsFor(n.app, view(10, 0)); got != 2 {
+		t.Fatalf("build requests for (10, 0) after the restart: %d, want 2", got)
+	}
+	if got := restoredBuildStamps(t, n.events); got != 1 {
+		t.Fatalf("BUILD_REQUEST events of the restarted run: %d", got)
+	}
+}
