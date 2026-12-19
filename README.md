@@ -1419,6 +1419,32 @@ honest proposer may carry a member as it received it. `RecoverAddress` and the
 conformance vectors are unchanged. The setting departs from WBFT-CRYPTO-014
 and WBFT-MSG-003 for the outer signature.
 
+### Ignoring non-canonical ROUND-CHANGEs on receipt
+
+`require_canonical_round_changes` is a default-off local setting. The
+ROUND-CHANGE decoder accepts an empty string, an empty list or a single byte
+for an absent prepared block or justification (WBFT-MSG-032), and a prepared
+pair with a zero digest, whose signing payload is rebuilt as an empty list
+(WBFT-ENC-090). Neither form is covered by the signature, so anyone who
+received a ROUND-CHANGE can make copies with other bytes that recover the same
+signer: the duplicate rules, which compare bytes, do not catch them, and on the
+receive queue a copy replaces the original in its slot. With the setting, a
+received ROUND-CHANGE whose re-encoding differs from its bytes is ignored
+(`MSG_OUTCOME` with check `prefilter` and reason `noncanonical`) after its
+signatures are recovered, after the `require_low_s_messages` check and before
+the round window, on the receive queue, and is not admitted to the next-height
+lane, which decodes the whole message for this check only with the setting.
+The journal check of the receive queue applies the setting from the recorded
+core options.
+
+Honest nodes encode an absent block and an empty justification as `0xc0` and
+sign a prepared pair only with its digest, so they send only the canonical
+form. The setting applies to the outer ROUND-CHANGE only: PRE-PREPARE,
+PREPARE and COMMIT messages and the ROUND-CHANGEs inside a PRE-PREPARE are
+not checked, because an honest proposer may carry a member as it received it.
+The setting departs from WBFT-MSG-032 and WBFT-ENC-090 for the outer
+ROUND-CHANGE.
+
 ### Dropping legacy frames on receipt
 
 `drop_legacy_inbound` is a default-off local setting. A received legacy `0x11`

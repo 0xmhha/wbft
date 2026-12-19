@@ -175,6 +175,14 @@ func (r *Runner) checkNextHeight() bool {
 		// the options of their run and are not checked again.
 		if reason, ok := consensus.CheckInboundSignature(r.cfg.Core.Improvements, o.Signature); !ok {
 			err = errors.New("runner: deferred message encoding: " + reason)
+		} else if o.Code == codec.CodeRoundChange && r.cfg.Core.Improvements.Has(consensus.RequireCanonicalRoundChanges) {
+			// Only this rule needs the whole ROUND-CHANGE decoded.
+			m, derr := codec.DecodeMessage(o.Code, e.record.Payload)
+			if derr != nil {
+				err = derr
+			} else if reason, ok := consensus.CheckInboundEncoding(r.cfg.Core.Improvements, e.record.Payload, m); !ok {
+				err = errors.New("runner: deferred message encoding: " + reason)
+			}
 		}
 	}
 	if err == nil {

@@ -1,6 +1,7 @@
 package consensus
 
 import (
+	"bytes"
 	"errors"
 
 	"github.com/0xmhha/wbft/codec"
@@ -21,10 +22,20 @@ func CheckInboundSignature(set ImprovementSet, sig []byte) (string, bool) {
 
 // CheckInboundEncoding applies the optional receive rules on the outer form
 // of a received message after its signatures were recovered: payload is the
-// received encoding and m its decoded message. It returns what
-// CheckInboundSignature returns for the outer signature. Justification
-// members are not checked: an honest proposer may carry them as it received
-// them.
+// received encoding and m its decoded message. It returns the reason of the
+// first rule that fails and false, or "" and true: the rules of
+// CheckInboundSignature on the outer signature, then "noncanonical" for
+// require_canonical_round_changes when m is a ROUND-CHANGE whose re-encoding
+// differs from payload. Justification members are not checked: an honest
+// proposer may carry them as it received them.
 func CheckInboundEncoding(set ImprovementSet, payload []byte, m *codec.Message) (string, bool) {
-	return CheckInboundSignature(set, m.Signature)
+	if reason, ok := CheckInboundSignature(set, m.Signature); !ok {
+		return reason, false
+	}
+	if set.Has(RequireCanonicalRoundChanges) && m.Code == codec.CodeRoundChange {
+		if enc, err := codec.EncodeMessage(m); err != nil || !bytes.Equal(enc, payload) {
+			return "noncanonical", false
+		}
+	}
+	return "", true
 }
