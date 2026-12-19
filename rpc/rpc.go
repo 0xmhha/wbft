@@ -74,8 +74,9 @@ type NodeInfo struct {
 }
 
 // Improvement is an enabled improvement: its name and where it was turned
-// on ("profile": the default of the node's profile; "app": the execution
-// layer's).
+// on ("profile": the default of the node's profile; "node": an explicit
+// node option; "chain": a chain rule active at the height after the head;
+// "app": the execution layer's).
 type Improvement struct {
 	Name   string `json:"name"`
 	Source string `json:"source"`
