@@ -376,11 +376,11 @@ func (b *inbox) check(entry inboxEntry) {
 	failureSource := failureWorkerSource(publication, entry.request)
 	if context := r.currentFailureContext(publication); context != nil {
 		if hit, ok := r.receiveFailures.Lookup(context, in, failureSource); ok && r.currentFailureContext(publication) == context {
-			if reason := receiveFailureReason(hit.Class); reason != "" {
+			if reason := cachedFailureReason(hit.Class); reason != "" {
 				// Reuse has its own observer and record kind. The staged
 				// constructor still refuses unsupported diagnostic profiles.
 				b.publishFailureHit(entry, hit, publication)
-				r.prefilter(in, nil, event.Ignore, "cached_"+reason, false)
+				r.prefilter(in, nil, event.Ignore, reason, false)
 				if r.d.ReceiveFailureHit != nil {
 					r.d.ReceiveFailureHit(in.Code, hit.Class)
 				}

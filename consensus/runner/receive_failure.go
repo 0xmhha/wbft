@@ -84,3 +84,13 @@ func receiveFailureReason(class transport.ReceiveFailureClass) string {
 		return ""
 	}
 }
+
+// cachedFailureReason is the prefilter reason of a message that a hit of
+// the receive-failure cache ignores without a new recovery, or "" for a
+// class without a reason.
+func cachedFailureReason(class transport.ReceiveFailureClass) string {
+	if reason := receiveFailureReason(class); reason != "" {
+		return "cached_" + reason
+	}
+	return ""
+}

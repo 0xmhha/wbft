@@ -668,7 +668,7 @@
         "check": { "enum": ["PROCESS", "FUTURE", "OLD", "INVALID", "TOO_FAR", "EXTRA_SEAL", "prefilter", null] },
         "outcome": { "$ref": "#/$defs/outcome" },
         "row": { "description": "Row of A-05 §16.", "type": ["integer", "null"] },
-        "reason": { "enum": ["signature", "membership", "window", "duplicate", "overwritten", "engine_stopped", "high_s", "noncanonical"] },
+        "reason": { "enum": ["signature", "membership", "cached_signature", "cached_membership", "window", "duplicate", "overwritten", "engine_stopped", "high_s", "noncanonical"] },
         "via": { "enum": ["direct", "backlog", "self"] },
         "peer": { "$ref": "#/$defs/address" },
         "source": { "$ref": "#/$defs/address" },
