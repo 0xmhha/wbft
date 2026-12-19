@@ -85,6 +85,8 @@ func TestRecords(t *testing.T) {
 			"row": nil, "reason": "duplicate", "via": "direct", "peer": addr, "dedup_key": hash}},
 		{Kind: event.MsgOutcome, View: view, Fields: map[string]any{"code": uint64(0x13), "check": "prefilter", "outcome": event.Ignore,
 			"row": nil, "reason": "high_s", "via": "direct", "peer": addr, "source": addr, "dedup_key": hash}},
+		{Kind: event.MsgOutcome, View: view, Fields: map[string]any{"code": uint64(0x15), "check": "prefilter", "outcome": event.Ignore,
+			"row": nil, "reason": "noncanonical", "via": "direct", "peer": addr, "source": addr, "dedup_key": hash}},
 		{Kind: event.NewHead, Fields: map[string]any{"number": "7", "hash": hash, "path": event.PathImported, "round": "0",
 			"prepared_sealers": []uint32{0, 2}, "committed_sealers": []uint32{}}},
 		{Kind: event.NodeStart, Fields: map[string]any{"refused": "sign state damaged"}},

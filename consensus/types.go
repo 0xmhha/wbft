@@ -276,6 +276,14 @@ const (
 	// signatures keep the acceptance rules of WBFT-CRYPTO-014, which this
 	// option departs from for the outer signature.
 	RequireLowSMessages
+	// RequireCanonicalRoundChanges ignores a received ROUND-CHANGE whose
+	// re-encoding differs from its bytes. The decoder accepts other forms
+	// of an absent prepared block or justification and a prepared pair with
+	// a zero digest, which the signature does not cover; honest nodes send
+	// only the canonical form. It applies to the outer ROUND-CHANGE only:
+	// the ROUND-CHANGEs inside a PRE-PREPARE are accepted as before. It
+	// departs from WBFT-MSG-032 and WBFT-ENC-090 for the outer message.
+	RequireCanonicalRoundChanges
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -323,6 +331,7 @@ var improvementNames = [...]string{
 	DisconnectInvalidSigners:     "disconnect_invalid_signers",
 	PauseOnResync:                "pause_on_resync",
 	RequireLowSMessages:          "require_low_s_messages",
+	RequireCanonicalRoundChanges: "require_canonical_round_changes",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.
