@@ -15,6 +15,7 @@ var (
 	ErrUnknownBlock           = errors.New("unknown block")
 	ErrFutureBlock            = errors.New("block in the future")
 	ErrUnknownAncestor        = validator.ErrUnknownAncestor
+	ErrAncestorNotStored      = validator.ErrAncestorNotStored
 	ErrInvalidDifficulty      = errors.New("invalid difficulty")
 	ErrInvalidTimestamp       = errors.New("invalid timestamp")
 	ErrUnauthorized           = errors.New("unauthorized")

@@ -1,6 +1,7 @@
 package header
 
 import (
+	"github.com/0xmhha/wbft/chain/validator"
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/types"
 )
@@ -20,8 +21,8 @@ func verifyNumber(env *Env, h *types.Header, parents []*types.Header) error {
 	var parent *types.Header
 	if len(parents) > 0 {
 		parent = parents[len(parents)-1]
-	} else {
-		parent = env.Chain.HeaderByHash(h.ParentHash)
+	} else if parent = env.Chain.HeaderByHash(h.ParentHash); parent == nil {
+		return stepErr("number", "ErrUnknownAncestor", validator.NotStored(ErrUnknownAncestor))
 	}
 	if parent == nil || codec.BlockHash(parent) != h.ParentHash {
 		return stepErr("number", "ErrUnknownAncestor", ErrUnknownAncestor)
