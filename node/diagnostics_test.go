@@ -10,6 +10,7 @@ import (
 	"github.com/0xmhha/wbft/app"
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/consensus"
+	"github.com/0xmhha/wbft/consensus/inputlog"
 	"github.com/0xmhha/wbft/consensus/wal"
 	"github.com/0xmhha/wbft/internal/fsys"
 	"github.com/0xmhha/wbft/observe/journal"
@@ -32,6 +33,30 @@ type sourceFinalizingApp struct {
 	sourceMu   sync.Mutex
 	requests   []app.FinalizeSource
 	unobserved int
+	// lastBuild is the last height the application builds.
+	lastBuild uint64
+	// holdReturn, if set, delays the return of FinalizeBlock, and with it
+	// the CommitResult input, until it is closed (at most holdLimit).
+	holdReturn <-chan struct{}
+}
+
+// holdLimit only keeps a broken stop from hanging the test.
+const holdLimit = 20 * time.Second
+
+func (a *sourceFinalizingApp) setRun(lastBuild uint64, holdReturn <-chan struct{}) {
+	a.sourceMu.Lock()
+	defer a.sourceMu.Unlock()
+	a.lastBuild, a.holdReturn = lastBuild, holdReturn
+}
+
+func (a *sourceFinalizingApp) ReadyToBuild(req app.BuildRequest) {
+	a.sourceMu.Lock()
+	last := a.lastBuild
+	a.sourceMu.Unlock()
+	if req.Height.Cmp(types.HeightFromUint64(last)) > 0 {
+		return
+	}
+	a.testApp.ReadyToBuild(req)
 }
 
 func (a *sourceFinalizingApp) FinalizeBlock(ctx context.Context, req app.FinalizeRequest) (app.FinalizeResponse, error) {
@@ -41,8 +66,31 @@ func (a *sourceFinalizingApp) FinalizeBlock(ctx context.Context, req app.Finaliz
 	} else {
 		a.requests = append(a.requests, *req.Source)
 	}
+	hold := a.holdReturn
 	a.sourceMu.Unlock()
-	return a.testApp.FinalizeBlock(ctx, req)
+	resp, err := a.testApp.FinalizeBlock(ctx, req)
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-time.After(holdLimit):
+		}
+	}
+	return resp, err
+}
+
+// stopSignalWriter is the diagnostic writer of a run. It closes stopped when
+// it receives the core step of the engine stop.
+type stopSignalWriter struct {
+	*journal.FileWriter
+	once    sync.Once
+	stopped chan struct{}
+}
+
+func (w *stopSignalWriter) Put(r journal.Record) {
+	w.FileWriter.Put(r)
+	if s, ok := r.Body.(*journal.CoreStepRec); ok && s.InputKind == inputlog.KindStop {
+		w.once.Do(func() { close(w.stopped) })
+	}
 }
 
 func TestNodeDiagnosticsNormalColdAndStoredSources(t *testing.T) {
@@ -58,13 +106,14 @@ func TestNodeDiagnosticsNormalColdAndStoredSources(t *testing.T) {
 	for run := 0; run < 2; run++ {
 		runID := fmt.Sprintf("normal-node-%d", run)
 		dir := "/diagnostic-" + runID
-		w, err := journal.Open(journal.Options{FS: fs, Dir: dir, Synchronous: true}, journal.Identity{Run: runID, Core: journal.CoreOptions{
+		file, err := journal.Open(journal.Options{FS: fs, Dir: dir, Synchronous: true}, journal.Identity{Run: runID, Core: journal.CoreOptions{
 			Self: parsed.Init.Validators[0], ChainConfig: config, Improvements: uint64(consensus.RestartSafety), TimerTrace: journal.TimerTraceVersion,
 			CachePolicy: &journal.CachePolicyOptions{Profile: journal.AcceptedCompletedCacheProfile, Limits: limits},
 		}})
 		if err != nil {
 			t.Fatal(err)
 		}
+		w := &stopSignalWriter{FileWriter: file, stopped: make(chan struct{})}
 		options := &DiagnosticOptions{Writer: w, WALRead: wal.ReadSourceLimits{Frames: 4096, Bytes: 8 << 20}, SignerRecords: 4096, SignerBytes: 8 << 20, ApplicationBytes: 8 << 20, WALReadOnStop: true}
 		n, err := New(Config{DataDir: "/data", RunID: runID, CachePolicy: &limits, Journal: JournalConfig{Disabled: true}}, Deps{
 			App: a, Authority: a, fs: fs, key: key, Transport: &diagnosticIsolatedTransport{}, Diagnostics: options,
@@ -77,11 +126,25 @@ func TestNodeDiagnosticsNormalColdAndStoredSources(t *testing.T) {
 		options.WALReadOnStop = false
 		a.cons = n.Consensus()
 		target := a.Head().Number.RefLow64() + 1 //wbft:low64 HH-60
+		// The application builds only the target block. In the first run
+		// FinalizeBlock returns only after the engine stopped, so the core
+		// never takes the CommitResult of the target block: no input follows
+		// the end-of-height record in the WAL and the second run starts
+		// without a replayed prefix, which CheckFinalizeSources does not
+		// reconstruct. Without the hold the stop races with that input.
+		var hold <-chan struct{}
+		if run == 0 {
+			hold = w.stopped
+		}
+		a.setRun(target, hold)
 		if err = n.Start(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { stop(t, n) })
 		a.waitHead(t, target, 20*time.Second)
+		if replay := n.Runner().LastReplay(); replay.Replayed {
+			t.Fatal("run started from a replayed WAL prefix", replay)
+		}
 		if err = n.Stop(); err != nil {
 			t.Fatal(err)
 		}
