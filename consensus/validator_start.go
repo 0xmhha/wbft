@@ -21,12 +21,15 @@ func (s *State) AdoptedView() (types.View, bool) {
 }
 
 // RestoreBuildRequest returns only the actual current unsatisfied build
-// intent of the selected profile. It does not replay historical effects.
+// intent of the selected profile. It does not replay historical effects. A
+// PRE-PREPARE that a round change kept from an earlier round is not a
+// proposal of the current view and does not satisfy the intent.
 func (s *State) RestoreBuildRequest() *RequestBuild {
 	c := s.cur
 	if !s.opt.Improvements.Has(DeferValidatorStart) || !s.running || s.validatorStart != nil ||
 		c == nil || s.state != AcceptRequest || s.validatorBuild == nil || s.validatorBuildView.Cmp(c.view) != 0 ||
-		c.pendingRequest != nil || c.preprepare != nil || c.preparedBlock != nil || c.preprepareSentValid {
+		c.pendingRequest != nil || c.preprepare != nil && c.preprepare.Msg.View.Round.Cmp(c.view.Round) >= 0 ||
+		c.preparedBlock != nil || c.preprepareSentValid {
 		return nil
 	}
 	request := *s.validatorBuild
