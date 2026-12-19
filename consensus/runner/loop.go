@@ -430,16 +430,7 @@ func (r *Runner) execute(sc *stepCtx) {
 				r.emit(event.Record{Kind: event.TimerCancel, Fields: map[string]any{"timer": k.Kind.String(), "gen": k.Gen, "engine_run": r.engineRun}}, &sc.step)
 			}
 		case consensus.RequestBuild:
-			if r.buildDone == nil || o.Height.Cmp(r.buildSeq) != 0 {
-				if r.buildDone != nil {
-					close(r.buildDone)
-				}
-				r.buildDone, r.buildSeq = make(chan struct{}), o.Height
-			}
-			wait := o.Wait(r.d.Clock.Now().UnixNano())
-			r.emit(event.Record{Kind: event.BuildRequest, View: event.ViewOf(types.View{Sequence: o.Height, Round: o.Round}),
-				Fields: map[string]any{"round": o.Round.String(), "wait_ms": wait.Milliseconds()}}, &sc.step)
-			r.d.App.ReadyToBuild(o, wait, r.buildDone)
+			r.requestBuild(o, &sc.step)
 		case consensus.Commit:
 			r.commit(sc, o, uint64(index)+1)
 		case consensus.Outcome:
@@ -458,6 +449,21 @@ func (r *Runner) execute(sc *stepCtx) {
 			r.emit(o.Record, &sc.step)
 		}
 	}
+}
+
+// requestBuild hands a build request to the builder. step is the core step
+// whose output it is, or nil for a request restored after a replay.
+func (r *Runner) requestBuild(o consensus.RequestBuild, step *uint64) {
+	if r.buildDone == nil || o.Height.Cmp(r.buildSeq) != 0 {
+		if r.buildDone != nil {
+			close(r.buildDone)
+		}
+		r.buildDone, r.buildSeq = make(chan struct{}), o.Height
+	}
+	wait := o.Wait(r.d.Clock.Now().UnixNano())
+	r.emit(event.Record{Kind: event.BuildRequest, View: event.ViewOf(types.View{Sequence: o.Height, Round: o.Round}),
+		Fields: map[string]any{"round": o.Round.String(), "wait_ms": wait.Milliseconds()}}, step)
+	r.d.App.ReadyToBuild(o, wait, r.buildDone)
 }
 
 // broadcast signs, logs, sends and self-delivers an own message.
