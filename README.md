@@ -378,11 +378,13 @@ These unit descriptions do not change existing timeout arithmetic, genesis
 files or stored chain configurations.
 
 A node refuses to start with a time setting it cannot convert to a duration
-(at most 2^63 - 1 nanoseconds): a request timeout above 9 223 372 036 854 ms
-after the reference's conversion, which wraps modulo 2^64, or a block period
-or request timeout cap above 9 223 372 036 s, in the base parameters or in a
-transition (`types.Config.CheckDurations`). Parsing, `ConfigAt` and the
-conformance vectors keep the reference arithmetic.
+(at most 2^63 - 1 nanoseconds): a request timeout, block period or request
+timeout cap above 9 223 372 036 s, in the base parameters or in a transition,
+or a base `allowedFutureBlockTime` above 9 223 372 036 s
+(`types.Config.CheckDurations`). The request timeout is checked in seconds,
+before the reference's conversion to milliseconds, which wraps modulo 2^64
+and can give 0 ms. Parsing, `ConfigAt` and the conformance vectors keep the
+reference arithmetic.
 
 A node reads only the WBFT parameters above from `anzeon.wbft` and from each
 transition. Keys it does not read have no effect, such as settings carried
