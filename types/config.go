@@ -82,6 +82,11 @@ type Config struct {
 	ChainID     *big.Int
 	rules       map[RuleName]Height
 	rulesDigest Hash
+
+	// requestTimeoutSeconds is anzeon.wbft.requestTimeoutSeconds as
+	// configured, before the conversion to base.RequestTimeoutMs, which
+	// can wrap (CheckDurations).
+	requestTimeoutSeconds uint64
 }
 
 // NewConfig builds the configuration a node derives from anzeon.wbft and the
@@ -91,7 +96,7 @@ type Config struct {
 //
 // Spec: WBFT-PARAM-030
 func NewConfig(wbft WBFTParams, transitions []Transition, init GenesisInit, chainID *big.Int) *Config {
-	c := &Config{Init: copyInit(init)}
+	c := &Config{Init: copyInit(init), requestTimeoutSeconds: wbft.RequestTimeoutSeconds}
 	if chainID != nil {
 		c.ChainID = new(big.Int).Set(chainID)
 	}
@@ -285,19 +290,24 @@ const (
 )
 
 // CheckDurations reports a time setting that a node cannot convert to a
-// duration: a request timeout above MaxDurationMs milliseconds, or a block
+// duration: a request timeout above MaxDurationMs/1000 seconds, or a block
 // period or a request timeout cap above MaxDurationSeconds seconds, in the
-// base parameters or in a transition (by its index after sorting). The
-// conversion would overflow and time rounds and blocks with an arbitrary
-// value, so a node refuses the configuration at start-up. The request
-// timeout is checked after the reference's conversion to milliseconds,
-// which wraps modulo 2^64; ParseChainConfig and ConfigAt are unchanged.
+// base parameters or in a transition (by its index after sorting), or a base
+// future block allowance above MaxDurationSeconds seconds. The conversion
+// would overflow and time rounds and blocks with an arbitrary value, so a
+// node refuses the configuration at start-up. The request timeout is checked
+// in seconds, before the reference's conversion to milliseconds, which wraps
+// modulo 2^64 and can give 0 ms; ParseChainConfig and ConfigAt are
+// unchanged.
 func (c *Config) CheckDurations() error {
 	tooLong := func(field string, v, limit uint64, unit string) error {
 		return &ErrConfig{Field: field, Reason: fmt.Sprintf("%d %s exceeds the longest duration a node can time (%d %s)", v, unit, limit, unit)}
 	}
-	if c.base.RequestTimeoutMs > MaxDurationMs {
-		return tooLong("anzeon.wbft.requestTimeoutSeconds", c.base.RequestTimeoutMs, MaxDurationMs, "ms")
+	// The longest request timeout in seconds whose conversion to
+	// milliseconds neither exceeds MaxDurationMs nor wraps.
+	const maxRequestTimeoutSeconds = MaxDurationMs / 1000
+	if c.requestTimeoutSeconds > maxRequestTimeoutSeconds {
+		return tooLong("anzeon.wbft.requestTimeoutSeconds", c.requestTimeoutSeconds, maxRequestTimeoutSeconds, "s")
 	}
 	if c.base.BlockPeriodSeconds > MaxDurationSeconds {
 		return tooLong("anzeon.wbft.blockPeriodSeconds", c.base.BlockPeriodSeconds, MaxDurationSeconds, "s")
@@ -305,13 +315,15 @@ func (c *Config) CheckDurations() error {
 	if c.base.MaxRequestTimeoutSeconds > MaxDurationSeconds {
 		return tooLong("anzeon.wbft.maxRequestTimeoutSeconds", c.base.MaxRequestTimeoutSeconds, MaxDurationSeconds, "s")
 	}
+	if c.base.AllowedFutureBlockTime > MaxDurationSeconds {
+		return tooLong("anzeon.wbft.allowedFutureBlockTime", c.base.AllowedFutureBlockTime, MaxDurationSeconds, "s")
+	}
 	for i, t := range c.transitions {
 		if t.WBFT == nil {
 			continue
 		}
-		// uint64 product, wrapping modulo 2^64 as in the reference.
-		if ms := t.WBFT.RequestTimeoutSeconds * 1000; ms > MaxDurationMs {
-			return tooLong(fmt.Sprintf("transitions[%d].requestTimeoutSeconds", i), ms, MaxDurationMs, "ms")
+		if s := t.WBFT.RequestTimeoutSeconds; s > maxRequestTimeoutSeconds {
+			return tooLong(fmt.Sprintf("transitions[%d].requestTimeoutSeconds", i), s, maxRequestTimeoutSeconds, "s")
 		}
 		if t.WBFT.BlockPeriodSeconds > MaxDurationSeconds {
 			return tooLong(fmt.Sprintf("transitions[%d].blockPeriodSeconds", i), t.WBFT.BlockPeriodSeconds, MaxDurationSeconds, "s")

@@ -10,7 +10,9 @@ import (
 
 // A start refuses time settings that cannot be converted to a duration
 // (above 2^63 - 1 nanoseconds), in the base configuration and in a
-// transition, and accepts the largest values that can.
+// transition, and accepts the largest values that can. A request timeout
+// whose conversion to milliseconds wraps is refused, and so is a future
+// block allowance above the longest duration in seconds.
 func TestStartRefusesUntimeableDurations(t *testing.T) {
 	const maxSeconds, maxMs = uint64(9_223_372_036), uint64(9_223_372_036_854)
 	u := func(v uint64) *uint64 { return &v }
@@ -28,11 +30,16 @@ func TestStartRefusesUntimeableDurations(t *testing.T) {
 		{"period", types.WBFTParams{BlockPeriodSeconds: maxSeconds + 1}, nil, true},
 		{"largest-timeout", types.WBFTParams{RequestTimeoutSeconds: maxMs / 1000}, nil, false},
 		{"timeout", types.WBFTParams{RequestTimeoutSeconds: maxMs/1000 + 1}, nil, true},
-		{"wrapped-timeout", types.WBFTParams{RequestTimeoutSeconds: (1<<64-1)/1000 + 1}, nil, false},
+		{"wrapped-timeout", types.WBFTParams{RequestTimeoutSeconds: (1<<64-1)/1000 + 1}, nil, true},
+		{"wrapped-to-zero-timeout", types.WBFTParams{RequestTimeoutSeconds: 1 << 61}, nil, true},
+		{"largest-future-allowance", types.WBFTParams{AllowedFutureBlockTime: maxSeconds}, nil, false},
+		{"future-allowance", types.WBFTParams{AllowedFutureBlockTime: maxSeconds + 1}, nil, true},
+		{"halting-future-allowance", types.WBFTParams{AllowedFutureBlockTime: 18_446_744_000}, nil, true},
 		{"largest-cap", types.WBFTParams{MaxRequestTimeoutSeconds: u(maxSeconds)}, nil, false},
 		{"cap", types.WBFTParams{MaxRequestTimeoutSeconds: u(maxSeconds + 1)}, nil, true},
 		{"transition-period", types.WBFTParams{}, transition(types.WBFTParams{BlockPeriodSeconds: maxSeconds + 1}), true},
 		{"transition-timeout", types.WBFTParams{}, transition(types.WBFTParams{RequestTimeoutSeconds: maxMs/1000 + 1}), true},
+		{"transition-wrapped-timeout", types.WBFTParams{}, transition(types.WBFTParams{RequestTimeoutSeconds: 2 << 61}), true},
 		{"transition-cap", types.WBFTParams{}, transition(types.WBFTParams{MaxRequestTimeoutSeconds: u(maxSeconds + 1)}), true},
 		{"transition-largest", types.WBFTParams{}, transition(types.WBFTParams{BlockPeriodSeconds: maxSeconds, RequestTimeoutSeconds: maxMs / 1000, MaxRequestTimeoutSeconds: u(maxSeconds)}), false},
 	} {
