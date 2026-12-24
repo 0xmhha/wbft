@@ -38,8 +38,8 @@ type SyncRec struct {
 	WallNs                      int64
 	// Gap and GapKnown are the gap the application reported with the
 	// state. Reason names a control of the improvement pause_on_resync
-	// ("resync_gap" for a pause, "resync_stall" for a start after the head
-	// stopped advancing), with the limits in force (MinGap blocks,
+	// ("resync_gap" for a pause, "resync_stall" for a start after the
+	// synchronisation stopped advancing the head), with the limits in force (MinGap blocks,
 	// MaxStallMs). They are written only with that improvement; a record
 	// without them keeps the bytes of SyncTraceVersion.
 	Gap        uint64

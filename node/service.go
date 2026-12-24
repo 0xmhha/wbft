@@ -191,6 +191,9 @@ func (s *service) OnNewHead(ev app.NewHead) {
 	}
 	hash := codec.BlockHash(ev.Header)
 	s.n.paths.put(hash, ev.Path)
+	if ev.Path == app.Synced {
+		s.n.noteSyncedHead()
+	}
 	s.n.emit(event.Record{Kind: event.NewHead, Fields: newHeadFields(ev.Header, hash, ev.Path.String())})
 	s.n.warnIrregularEpochInfo(ev.Header)
 	s.n.warnBLSKeyRegistration(ev.Header, signer)
