@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/0xmhha/wbft/app"
+	"github.com/0xmhha/wbft/chain/validator/source"
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/consensus"
 	"github.com/0xmhha/wbft/consensus/privval"
@@ -331,6 +332,34 @@ func TestStartBehindLogHeights(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// noAuthority has no snapshot of any block.
+type noAuthority struct{ source.AuthoritySource }
+
+func (noAuthority) Snapshot(context.Context, types.Hash) (*source.AuthoritySnapshot, error) {
+	return nil, app.ErrStateUnavailable
+}
+
+// TestStartWarningsNameHead: the warnings of the start name the head in JSON
+// logs as well.
+func TestStartWarningsNameHead(t *testing.T) {
+	c := newLockedChain(t)
+	logs := &syncBuffer{text: true}
+	n, err := New(Config{DataDir: copyDir(t, c.imported)},
+		Deps{App: c.upTo(2), Authority: noAuthority{}, Logger: slog.New(slog.NewJSONHandler(logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stop(t, n)
+	for _, msg := range []string{"the write-ahead log is one height ahead of the application", "no authority snapshot of the head"} {
+		if want := `"msg":"` + msg + `","module":"node","head":"2"`; !strings.Contains(logs.String(), want) {
+			t.Errorf("no %s in\n%s", want, logs)
+		}
 	}
 }
 
