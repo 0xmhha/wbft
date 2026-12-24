@@ -70,13 +70,62 @@ ancestry. Checkpoint metadata supplies only a lookup hint. A trusted suffix is
 replayed with full historical finality and observation checks; an ahead,
 unrelated or out-of-budget checkpoint refuses observation recovery. Hash-only
 ancestry is bounded by `historyWalk` and `replayHeaders`; a nearer independently
-trusted checkpoint is needed when those bounds are insufficient.
+trusted checkpoint is needed when those bounds are insufficient. The error of
+the refused start names the blocks and says how to start.
 
 A state/checkpoint failure makes observation verification/building unavailable.
 Witness spool errors are exposed separately. `wbft_nodeInfo.observation`
 reports the policy digest, H, activation, k, latest matured and last settled
 intervals, local witness count/drops/errors and availability. These counters
 are observation metadata, not economic weights or a missing-signature score.
+
+## What replayHeaders bounds
+
+To derive the state of a block, a node replays the headers after the last head
+the application reported, or from the activation on when there is no state yet.
+`replayHeaders` is the largest number of headers of one such replay. It is a
+local bound: it is not part of the policy digest, and nodes of one network can
+use different values. The smallest value is 1.
+
+**Batches.** An application that checks many headers before it reports a head
+makes the replay longer with every header. The node accepts only the first
+`replayHeaders` headers after the last reported head and refuses the next one
+with `app.ErrTemporary`, because the state of a block beyond the bound could
+not be derived after the block was stored. It goes on when the application has
+stored the accepted blocks and reported the last one. An application should
+therefore store blocks in small parts and report a head after each part.
+
+**Stored blocks.** The state of a block below the last reported head is derived
+from the activation on. The node therefore refuses to check the header of a
+stored block again, also with `app.ErrTemporary`, when the block is above the
+`replayHeaders`-th block from the activation on. An application should skip the
+blocks that it has stored when a synchronisation delivers them again.
+
+**A larger value is no remedy for large batches.** The check of every header in
+a batch replays all headers before it, so the cost grows at least with the
+square of the batch. Checking one batch of headers of a chain with one
+validator took (Apple M2 Max, load average 10 to 20):
+
+| Headers in the batch | Time |
+|---|---|
+| 8 | 0.16 s |
+| 16 | 1.1 s |
+| 32 | 5.9 s |
+| 64 | 51 s |
+
+**New nodes.** Use a full synchronisation, or copy the data of the application
+together with `observation/state.rlp` from a stopped node with the same policy.
+A snap synchronisation stores the headers of the whole chain before it reports
+a head. It works only for a chain with at most `replayHeaders` blocks from the
+activation on.
+
+**Starts.** A start replays from `observation/state.rlp` to the head once, so its
+cost grows only with the number of headers. When they are more than
+`replayHeaders`, the start is refused and the error names the value that is
+enough. This happens to a node of an earlier version that stored one block more
+than it could replay. Start with that value, and go back to the usual one after
+the node stored a new block, which writes `state.rlp` again. The same applies
+to a node without `state.rlp` whose head is far above the activation.
 
 ## JSON configuration
 
