@@ -336,6 +336,7 @@ type tnode struct {
 	// noJournal boots the runner without a message journal.
 	noJournal                 bool
 	receiveCache              *transport.ReceiveLedgerOptions
+	nextHeight                *NextHeightLimits
 	receiveFailureCache       *transport.ReceiveFailureOptions
 	receiveFailureDiagnostics ReceiveFailureDiagnosticObserver
 	receiveRecoveryChecked    func(codec.Code, consensus.RecoveryFailure)
@@ -442,7 +443,7 @@ func (n *tnode) tryBoot() error {
 	if n.noJournal {
 		d.Journal = nil
 	}
-	r, err := New(Config{Core: n.opts, ReplayWAL: true, Manual: true, ReceiveCache: n.receiveCache, ReceiveFailureCache: n.receiveFailureCache}, d)
+	r, err := New(Config{Core: n.opts, ReplayWAL: true, Manual: true, NextHeight: n.nextHeight, ReceiveCache: n.receiveCache, ReceiveFailureCache: n.receiveFailureCache}, d)
 	if err != nil {
 		t.Fatal(err)
 	}

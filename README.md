@@ -1275,11 +1275,13 @@ same view.
 The same is true for every later start within that height. The replay takes the
 runs of the height one after the other: the records from before the
 application took over the block, and those of every later run that continued
-from them. A crash can cut the records of the last step of a run short. The
-run after it went on without that step, so the replay leaves it out. When the
-runs do not fit together, the node replays only the records from before the
-block, which is what versions did that did not join the runs. Such a version
-can still read the log.
+from them, also when the node ran at the next height in between. A crash can
+cut the records of the last step of a run short. The run after it went on
+without that step, so the replay leaves it out. When the runs do not fit
+together, or a record of a later run cannot be read, the node logs a warning
+with the error and replays only the records from before the block, which is
+what versions did that did not join the runs. Such a version can still read
+the log.
 
 Known limit: with `bind_prior_head`, `RoundChangeRetry` or `NextHeight` the
 replay leaves out no step. When the cut step is among the records from before

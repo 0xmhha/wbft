@@ -295,7 +295,8 @@ type replayPlan struct {
 // core: the plan goes on behind it. At an end of the height (an
 // end-of-height record, or a new head of height from or above) the plan
 // leaves the height, and goes on only at a later run start that continued
-// it from the same start. A run start of another height ends it too.
+// it from the same start. A run start of another height ends it too, but does
+// not show that the step before it is complete.
 func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 	recs, positions, err := r.readReplayWAL()
 	if err != nil {
@@ -359,6 +360,7 @@ func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 		if plan.untilEnd < 0 {
 			return nil, err
 		}
+		r.log.Warn("wal record behind the end of the height cannot be read; replaying the records before the end", "height", from, "steps", plan.untilEnd, "err", err)
 		plan.steps = plan.steps[:plan.untilEnd]
 	}
 	if n := len(plan.steps); n > 0 {
@@ -373,7 +375,8 @@ func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 // collect adds the steps of the height that starts at the boundary b. index
 // is the place of the first of recs in the log.
 func (plan *replayPlan) collect(recs []wal.Record, index int, from types.Height, b boundaryRec) error {
-	left := false // behind an end of the height
+	left := false   // behind an end of the height
+	mayCut := false // left at a run start: a crash may have cut the last step
 	var cur *walStep
 	flush := func() {
 		if cur != nil {
@@ -381,8 +384,11 @@ func (plan *replayPlan) collect(recs []wal.Record, index int, from types.Height,
 			cur = nil
 		}
 	}
-	leave := func() {
+	leave := func(atRunStart bool) {
 		flush()
+		if !left {
+			mayCut = atRunStart
+		}
 		left = true
 		if plan.untilEnd < 0 {
 			plan.untilEnd = len(plan.steps)
@@ -399,7 +405,7 @@ func (plan *replayPlan) collect(recs []wal.Record, index int, from types.Height,
 		case walRunStart:
 			x, _, err := decodeRunnerBoundary(rec)
 			if err != nil || !x.Replayed || x.From.Cmp(from) != 0 {
-				leave()
+				leave(true)
 				continue
 			}
 			same := sameStart(x, b)
@@ -407,12 +413,12 @@ func (plan *replayPlan) collect(recs []wal.Record, index int, from types.Height,
 				return nil
 			}
 			flush()
-			if n := len(plan.steps); n > 0 && !left && same {
+			if n := len(plan.steps); n > 0 && same && (!left || mayCut) {
 				plan.steps[n-1].end = runJoined
 			}
 			left = false
 		case walEndHeight:
-			leave()
+			leave(false)
 		case walDeferredAdmit, walDeferredDrop, walDeferredInput:
 			if rec.Format != nextHeightFormat {
 				return errors.New("runner: deferred record has the wrong format")
@@ -440,7 +446,7 @@ func (plan *replayPlan) collect(recs []wal.Record, index int, from types.Height,
 				nh, err := inputlog.Decode(in.Kind, in.Body, nil)
 				if err == nil {
 					if h := nh.(consensus.NewHead).Header; h != nil && h.Number.Cmp(from) >= 0 {
-						leave()
+						leave(false)
 						continue
 					}
 				}
@@ -542,7 +548,9 @@ func (r *Runner) replayRuns(plan *replayPlan) (*consensus.State, []*journal.Step
 		return core, recs, res
 	}
 	f := []any{"height", plan.head.Number.AddUint64(1), "steps", len(plan.steps), "steps_until_end", plan.untilEnd, "dropped", dropped}
+	log := r.log.Info
 	if res.err != nil {
+		log = r.log.Warn
 		f = append(f, "err", res.err)
 		steps := slices.Clone(plan.steps[:plan.untilEnd])
 		for i := range steps {
@@ -551,7 +559,7 @@ func (r *Runner) replayRuns(plan *replayPlan) (*consensus.State, []*journal.Step
 		steps[len(steps)-1].end = runLast
 		core, recs, res = replay(steps)
 	}
-	r.log.Info("wal replay of several runs of one height", append(f, "tries", tries, "replayed_steps", res.fed, "complete", res.err == nil)...)
+	log("wal replay of several runs of one height", append(f, "tries", tries, "replayed_steps", res.fed, "complete", res.err == nil)...)
 	return core, recs, res
 }
 
@@ -656,14 +664,15 @@ func (r *Runner) runReplay(plan *replayPlan) (*consensus.State, []*journal.StepR
 }
 
 // cut reports whether err, the failed replay of the step, means that a crash
-// cut the records of the step short.
+// cut the records of the step short. The own message is the last record of a
+// step, and a step has at most one: with it the step is complete.
 func (s walStep) cut(err error) bool {
 	var own ownShortError
 	switch s.end {
 	case runLast:
 		return true
 	case runJoined:
-		return errors.Is(err, errReplayShort) || errors.As(err, &own)
+		return len(s.own) == 0 && (errors.Is(err, errReplayShort) || errors.As(err, &own))
 	}
 	return false
 }

@@ -333,10 +333,14 @@ func (n *node) start() {
 	} else if reportsImport(opts) {
 		application = reportedImportApplication{n.app}
 	}
+	var walReads runner.WALReadSourceObserver
+	if f := n.s.probe.walReads; f != nil {
+		walReads = f(n, id)
+	}
 	processing, workers := n.processingModel()
 	r, err := runner.New(runner.Config{Core: opts, ReplayWAL: n.spec.ReplayWAL, Manual: true, Workers: workers, NextHeight: n.spec.NextHeight, ReceiveCache: receiveOptions, ValidatorHistory: n.spec.ValidatorHistory},
 		runner.Deps{Chain: n.app, App: application, Transport: dedup, Net: net, Signer: recSigner{signer, n}, WAL: log,
-			Clock: n.clock, Events: countingSink{n.ev, n.s}, Journal: functionalJournal, CoreSteps: coreSources, TimerSources: timerSources, AppQueueSources: appQueueSources, FinalizeSources: finalizeSources, InboxSources: inboxSources, InternalSources: internalSources, SelectionSources: selectionSources, ReceiveDispatchSources: receiveDispatchSources, Rand: n.rng.IntN, Faults: fh, Logger: n.s.logger(logcat.ConsensusRound), ModuleLogger: n.s.moduleLogger(), ManualProcessing: processing})
+			Clock: n.clock, Events: countingSink{n.ev, n.s}, Journal: functionalJournal, CoreSteps: coreSources, TimerSources: timerSources, AppQueueSources: appQueueSources, FinalizeSources: finalizeSources, InboxSources: inboxSources, InternalSources: internalSources, SelectionSources: selectionSources, ReceiveDispatchSources: receiveDispatchSources, WALReadSources: walReads, WALReadSourceLimits: wal.ReadSourceLimits{Frames: 1 << 20, Bytes: 1 << 30}, Rand: n.rng.IntN, Faults: fh, Logger: n.s.logger(logcat.ConsensusRound), ModuleLogger: n.s.moduleLogger(), ManualProcessing: processing})
 	if err != nil {
 		fail(err)
 		return

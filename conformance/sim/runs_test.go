@@ -24,6 +24,7 @@ import (
 	"github.com/0xmhha/wbft/conformance/stepdriver"
 	"github.com/0xmhha/wbft/consensus"
 	"github.com/0xmhha/wbft/consensus/privval"
+	"github.com/0xmhha/wbft/consensus/runner"
 	"github.com/0xmhha/wbft/consensus/wal"
 	"github.com/0xmhha/wbft/internal/faultpoint"
 	"github.com/0xmhha/wbft/observe/journal"
@@ -60,12 +61,14 @@ type oneHeight struct {
 	// retries holds the views for which a node sent a ROUND-CHANGE with a
 	// prepared block of the same round.
 	retries map[*node]map[string]bool
-	lost    bool // the lock, in a case that is known to lose it
+	lost    bool            // the lock, in a case that is known to lose it
+	sources *restoreSources // of the starts of n; nil: not checked
 	stats   oneHeightStats
 }
 
 type oneHeightStats struct {
 	seeds, starts, losses, afterLoss, refusedStarts, killed int
+	above, restores                                         int // starts at the next height, starts that the check of the journal followed
 	runs, cut, shorter, lostLocks                           int // replays of several runs
 	locks, vars, steps, resent, newer, retries              int // comparisons
 	unlogged, refused                                       int // signatures
@@ -79,6 +82,8 @@ func (a *oneHeightStats) add(b oneHeightStats) {
 	a.afterLoss += b.afterLoss
 	a.refusedStarts += b.refusedStarts
 	a.killed += b.killed
+	a.above += b.above
+	a.restores += b.restores
 	a.runs += b.runs
 	a.cut += b.cut
 	a.shorter += b.shorter
@@ -97,12 +102,12 @@ func (a *oneHeightStats) add(b oneHeightStats) {
 }
 
 func (a oneHeightStats) String() string {
-	return fmt.Sprintf(`%d seeds, %d starts in one height, %d with the loss of its block, %d later ones, %d refused; %d crashes of the process only; crashes %v
+	return fmt.Sprintf(`%d seeds, %d starts in one height, %d with the loss of its block, %d later ones, %d refused, %d at the next height in between; %d crashes of the process only; crashes %v
 	%d replays of several runs, %d cut steps dropped, %d with the shorter plan, %d of these without a lock that the log holds
-	%d starts with a lock in the log, %d cores compared, %d journal steps replayed
+	%d starts with a lock in the log, %d cores compared, %d journal steps replayed, %d starts checked with their sources
 	%d messages sent again, %d ROUND-CHANGEs with a newer prepared block than before, %d with one of their own round, all from the retry timer; %d votes refused by the signer, %d of these for a vote it signed and the log does not hold`,
-		a.seeds, a.starts, a.losses, a.afterLoss, a.refusedStarts, a.killed, a.points,
-		a.runs, a.cut, a.shorter, a.lostLocks, a.locks, a.vars, a.steps, a.resent, a.newer, a.retries, a.refused, a.unlogged)
+		a.seeds, a.starts, a.losses, a.afterLoss, a.refusedStarts, a.above, a.killed, a.points,
+		a.runs, a.cut, a.shorter, a.lostLocks, a.locks, a.vars, a.steps, a.restores, a.resent, a.newer, a.retries, a.refused, a.unlogged)
 }
 
 // sentKey is a signer and a view.
@@ -248,6 +253,14 @@ func (o *oneHeight) crash(n *node, point string) bool {
 // sync, or it happens while the log writes them: a power loss then keeps a
 // random part of them, the end of the process alone keeps all.
 func (o *oneHeight) down(point string) {
+	o.lose()
+	o.run, o.give, o.last = 0, false, point
+	o.stats.points[point]++
+	o.s.l.after(ms(o.r, 5, 1500), o.restart)
+}
+
+// lose chooses which records since the last sync the crash loses.
+func (o *oneHeight) lose() {
 	if k := o.r.IntN(3); o.n.alive && k > 0 {
 		err := o.n.log.Flush()
 		if k == 2 && err == nil {
@@ -258,9 +271,6 @@ func (o *oneHeight) down(point string) {
 			o.s.violate("test", o.n.v.address, "%v", err)
 		}
 	}
-	o.run, o.give, o.last = 0, false, point
-	o.stats.points[point]++
-	o.s.l.after(ms(o.r, 5, 1500), o.restart)
 }
 
 // loseHead takes the newest block away, as a crash before the application
@@ -272,7 +282,37 @@ func (a *app) loseHead() {
 	a.chain.head = a.chain.byNum[h-1]
 }
 
+// startAbove lets the application of the node take over the block of the
+// height while the node is down. The node then starts at the next height, and
+// its log has no end of this one. It crashes soon and loses the block.
+func (o *oneHeight) startAbove() bool {
+	n := o.n
+	if o.ahead == nil || n.head()+1 != o.height || o.r.IntN(3) > 0 {
+		return false
+	}
+	b := o.ahead.app.chain.byNum[o.height]
+	if b == nil {
+		return false
+	}
+	if err := n.app.importBlock(b, "synced"); err != nil {
+		o.s.violate("test", n.v.address, "%v", err)
+	}
+	o.stats.above++
+	n.start()
+	o.s.l.after(ms(o.r, 1, 300), func() {
+		if n.alive {
+			o.lose()
+			n.crash()
+		}
+		o.s.l.after(ms(o.r, 5, 1500), o.restart)
+	})
+	return true
+}
+
 func (o *oneHeight) restart() {
+	if o.startAbove() {
+		return
+	}
 	n := o.n
 	if last, ok := n.signer.LastHeight(); n.head() == o.height && ok && last.Cmp(types.HeightFromUint64(o.height)) <= 0 && o.ahead != nil {
 		n.app.loseHead()
@@ -327,12 +367,16 @@ func (o *oneHeight) loggedCommit() (round *types.Round, digest types.Hash) {
 }
 
 // ownMessages calls f for every own message in the log that was not refused.
+// The own message is the last record of its step.
 func (o *oneHeight) ownMessages(f func(*codec.Message)) {
 	recs, _, err := wal.ReadAll(o.n.fs, walDir)
 	if err != nil {
 		o.s.violate("test", o.n.v.address, "read the log: %v", err)
 	}
-	for _, rec := range recs {
+	for i, rec := range recs {
+		if i > 0 && recs[i-1].Kind == 4 && (rec.Kind == 3 || rec.Kind == 4) {
+			o.s.violate("own_not_last", o.n.v.address, "record %d of kind %d behind an own message", i, rec.Kind)
+		}
 		var own ownMessage
 		if rec.Kind != 4 {
 			continue
@@ -571,6 +615,15 @@ func (o *oneHeight) replayJournal(res *Result) error {
 		if !s.Match {
 			return fmt.Errorf("engine run %d step %d: other outputs", s.EngineRun, s.Step)
 		}
+		own := 0
+		for _, out := range s.Outputs {
+			if _, ok := out.(consensus.Broadcast); ok {
+				own++
+			}
+		}
+		if own > 1 {
+			return fmt.Errorf("engine run %d step %d: %d own messages", s.EngineRun, s.Step, own)
+		}
 		return nil
 	})
 }
@@ -591,6 +644,55 @@ func (o *oneHeight) trace(n *node, res *Result, f func(stepdriver.StepResult) er
 	return nil
 }
 
+// restoreSources keeps what every start of the crashing node read and
+// installed. A crash loses most of the journal of the node, so the records
+// are kept here.
+type restoreSources struct {
+	run     string
+	records []journal.Record
+}
+
+func (r *restoreSources) CaptureRun() string { return r.run }
+func (r *restoreSources) ObserveWALRead(s journal.WALReadRec) {
+	r.records = append(r.records, journal.Record{Body: &s})
+}
+func (r *restoreSources) ObserveRestore(s journal.RestoreRec) {
+	r.records = append(r.records, journal.Record{Body: &s})
+}
+
+// walReads starts the records of a process with the head of its journal,
+// which names the configuration of the core.
+func (o *oneHeight) walReads(n *node, id journal.Identity) runner.WALReadSourceObserver {
+	if n != o.n {
+		return nil
+	}
+	o.sources.run = id.Run
+	o.sources.records = append(o.sources.records, journal.Record{Body: &journal.SegmentRec{Identity: id}})
+	return o.sources
+}
+
+// checkRestores follows every start of the crashing node with the independent
+// check of the journal.
+func (o *oneHeight) checkRestores() error {
+	records := o.sources.records
+	if o.stats.refusedStarts > 0 {
+		// The refused start is the last one, and has no core to compare.
+		if r, ok := records[len(records)-1].Body.(*journal.RestoreRec); !ok || r.Installed != 0 {
+			return fmt.Errorf("the refused start has a core")
+		}
+		records = records[:len(records)-3]
+	}
+	report, err := journal.CheckRestoreSources(records, journal.CoreSourceLimits{Records: 1 << 20, Runs: 1 << 10, Steps: 1 << 20, Environments: 1 << 20, Outputs: 1 << 20, Bytes: 1 << 30})
+	if err != nil || report.Status != "consistent" {
+		return fmt.Errorf("check of the restore sources: %+v, %v", report, err)
+	}
+	if want := o.n.inc - o.stats.refusedStarts; report.Runs != uint64(want) {
+		return fmt.Errorf("check of the restore sources: %d starts, want %d", report.Runs, want)
+	}
+	o.stats.restores += int(report.Runs)
+	return nil
+}
+
 func (o *oneHeight) bindsPrior() bool {
 	return o.n.spec.Options.Improvements.Has(consensus.BindPriorHead)
 }
@@ -607,7 +709,8 @@ func (o *oneHeight) countRuns() error {
 		if m[4] != "" {
 			o.stats.shorter++
 		}
-		if tries > dropped+2 || tries > o.n.inc+3 || m[6] != "true" {
+		// Without a refused step the runs of one height always fit together.
+		if tries > dropped+2 || tries > o.n.inc+3 || m[6] != "true" || m[4] != "" && !o.bindsPrior() {
 			return fmt.Errorf("start with %s", m[0])
 		}
 	}
@@ -618,11 +721,13 @@ func (o *oneHeight) countRuns() error {
 // height at random points: before and after the signature, the log record and
 // the sending of an own message, and between inputs. With an odd seed the
 // node also takes over the block of the height from a node ahead, and its
-// application loses the block in the crash. Every run must keep the checks
-// of the simulator (agreement, no second vote in a view, no replay that
-// differs, progress), send no message with other bytes than the first time,
-// and hold the lock after every start whose log holds the own COMMIT. The
-// journal of the node must replay.
+// application loses the block in the crash. Some of these nodes start at the
+// next height in between, because the application got the block while the node
+// was down. Every run must keep the checks of the simulator (agreement, no
+// second vote in a view, no replay that differs, progress), send no message
+// with other bytes than the first time, and hold the lock after every start
+// whose log holds the own COMMIT. The journal of the node must replay, and for
+// one of five seeds the independent check must follow every start.
 //
 // The other nodes bind the seals of the height before to their head
 // (bind_prior_head): some of them take over a block of another round than
@@ -681,7 +786,7 @@ func TestCrashAtFaultPointsInOneHeight(t *testing.T) {
 	for _, f := range failed {
 		t.Error(f)
 	}
-	if seeds >= 60 && (total.losses == 0 || total.afterLoss == 0 || total.locks == 0 || total.vars == 0 || total.runs == 0 || total.cut == 0) {
+	if seeds >= 60 && (total.losses == 0 || total.afterLoss == 0 || total.locks == 0 || total.vars == 0 || total.runs == 0 || total.cut == 0 || total.above == 0 || total.restores == 0) {
 		t.Error("a case was never reached")
 	}
 }
@@ -699,6 +804,10 @@ func runOneHeight(keys []Validator, seed int64) (*oneHeight, error) {
 	if r.IntN(2) == 0 {
 		o.n.spec.WALSegmentBytes = 2 << 10
 	}
+	if seed%5 == 0 {
+		o.sources = &restoreSources{}
+		s.probe.walReads = o.walReads
+	}
 	for _, n := range s.nodes {
 		if n != o.n || seed/2%4 == 2 {
 			n.spec.Options.Improvements = n.spec.Options.Improvements.With(consensus.BindPriorHead)
@@ -713,6 +822,11 @@ func runOneHeight(keys []Validator, seed int64) (*oneHeight, error) {
 	}
 	if err := o.checkRetries(res); err != nil {
 		return o, err
+	}
+	if o.sources != nil {
+		if err := o.checkRestores(); err != nil {
+			return o, err
+		}
 	}
 	return o, o.replayJournal(res)
 }

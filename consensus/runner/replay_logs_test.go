@@ -83,24 +83,53 @@ func (n *tnode) loseHead(h *types.Header) {
 // does that hits the node while it writes that message.
 func (n *tnode) cutLastOwn(code codec.Code) {
 	n.t.Helper()
+	var own ownRec
+	if err := rlp.DecodeStrict(n.cutLast(walOwnMsg).Body, &own); err != nil || own.Code != uint64(code) {
+		n.t.Fatalf("last own message has code %#x, want %#x: %v", own.Code, uint64(code), err)
+	}
+}
+
+// cutLast removes the log from the last record of a kind on and returns that
+// record.
+func (n *tnode) cutLast(kind uint8) wal.Record {
+	n.t.Helper()
+	return n.editLast(kind, func(b []byte, from, _ int64) []byte { return b[:from] })
+}
+
+// removeLast removes the last record of a kind only.
+func (n *tnode) removeLast(kind uint8) {
+	n.t.Helper()
+	n.editLast(kind, func(b []byte, from, to int64) []byte { return append(b[:from:from], b[to:]...) })
+}
+
+// editLast changes the segment with the last record of a kind, which is at
+// from and ends before to.
+func (n *tnode) editLast(kind uint8, edit func(b []byte, from, to int64) []byte) wal.Record {
+	n.t.Helper()
 	recs, pos, err := wal.ReadAll(n.fs, "/wal")
 	if err != nil {
 		n.t.Fatal(err)
 	}
 	last := -1
 	for i, r := range recs {
-		if r.Kind == walOwnMsg {
+		if r.Kind == kind {
 			last = i
 		}
 	}
-	var own ownRec
-	if err := rlp.DecodeStrict(recs[last].Body, &own); err != nil || own.Code != uint64(code) {
-		n.t.Fatalf("last own message has code %#x, want %#x: %v", own.Code, uint64(code), err)
+	if last < 0 {
+		n.t.Fatalf("no record of kind %d", kind)
 	}
 	p := pos[last]
-	if err := n.fs.Corrupt(fmt.Sprintf("/wal/%020d.wal", p.Segment), func(b []byte) []byte { return b[:p.Offset] }); err != nil {
+	if err := n.fs.Corrupt(fmt.Sprintf("/wal/%020d.wal", p.Segment), func(b []byte) []byte {
+		to := int64(len(b))
+		if last+1 < len(pos) && pos[last+1].Segment == p.Segment {
+			to = pos[last+1].Offset
+		}
+		return edit(b, p.Offset, to)
+	}); err != nil {
 		n.t.Fatal(err)
 	}
+	return recs[last]
 }
 
 // replayLogs are ways to leave a log of height 10 behind, with honest

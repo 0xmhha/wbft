@@ -75,8 +75,11 @@ const (
 	restoreRunLast
 )
 
-func (e restoreRunEnd) cut(short bool) bool {
-	return e == restoreRunLast || e == restoreRunJoined && short
+// cut reports whether the failed step was cut by a crash; short: records are
+// missing. The own message is the last record of a step, and a step has at
+// most one: with it the step is complete.
+func (s restoreStep) cut(short bool) bool {
+	return s.end == restoreRunLast || s.end == restoreRunJoined && short && len(s.own) == 0
 }
 
 type restorePlan struct {
@@ -300,6 +303,9 @@ func reconstructRestoreSourcesBudget(records []Record, limits CoreSourceLimits, 
 				if len(s.Attempts) != 0 || s.Replayed != 0 {
 					return bad("unexpected_restore_attempt")
 				}
+				if s.Version == RestoreRunsSourceVersion {
+					return bad("restore_version_changed")
+				}
 				continue
 			}
 			if len(s.Attempts) == 0 {
@@ -317,7 +323,7 @@ func reconstructRestoreSourcesBudget(records []Record, limits CoreSourceLimits, 
 				return unavailable("unsupported_retry_configuration")
 			}
 			tries := restoreTries{plan: plan, steps: plan.steps, runs: s.Version == RestoreRunsSourceVersion,
-				strict: w.retry.Profile != 0 || s.Version == RestoreRunsSourceVersion && options.Improvements.Has(consensus.BindPriorHead)}
+				strict: w.retry.Profile != 0 || options.Improvements.Has(consensus.BindPriorHead)}
 			var core *consensus.State
 			var expected RestoreAttempt
 			var restoredTimers [4]*consensus.ArmTimer
@@ -469,7 +475,8 @@ func planHeadBytes(p *restorePlan) []byte { b, _ := codec.EncodeHeader(p.head); 
 
 // independentRestorePlan selects the steps of height from. With runs it goes
 // on behind an end of the height, as RestoreRunsSourceVersion does; without,
-// it ends there.
+// it ends there. A record behind the end that cannot be read leaves the steps
+// before the end.
 func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWriter, runs bool) (*restorePlan, error) {
 	if consensus.ImprovementSet(expected.improvements).Has(consensus.DeferValidatorStart) {
 		return nil, errRestoreValidatorStart
@@ -529,8 +536,12 @@ func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWr
 			return nil, err
 		}
 	}
-	left := false // behind an end of the height
-	leave := func() {
+	left := false   // behind an end of the height
+	mayCut := false // left at a run start: a crash may have cut the last step
+	leave := func(atRunStart bool) {
+		if !left {
+			mayCut = atRunStart
+		}
 		if !left && p.untilEnd < 0 {
 			p.untilEnd = len(p.steps)
 		}
@@ -550,11 +561,11 @@ func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWr
 				if format != 1 {
 					return nil, err
 				}
-				leave()
+				leave(true)
 				continue
 			}
 			if b.Replayed != 1 || b.From == nil || b.From.String() != from {
-				leave()
+				leave(true)
 				continue
 			}
 			if left && (len(p.steps) == 0 || !sameRestoreStart(boundary, b, p.prior, prior)) {
@@ -564,23 +575,28 @@ func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWr
 			if format != 1 && ((p.prior == nil) != (prior == nil) || p.prior != nil && (p.prior.ValidateHead(p.head) != nil || prior.ValidateHead(p.head) != nil || consensus.ValsetDigest(p.prior.Validators) != consensus.ValsetDigest(prior.Validators) || (p.prior.Validators == nil) != (prior.Validators == nil))) {
 				return nil, ErrRestoreSource
 			}
-			if n := len(p.steps); runs && !left && n > 0 && sameRestoreStart(boundary, b, p.prior, prior) {
+			if n := len(p.steps); runs && (!left || mayCut) && n > 0 && sameRestoreStart(boundary, b, p.prior, prior) {
 				p.steps[n-1].end = restoreRunJoined
 			}
 			left = false
 		case 6:
-			leave()
+			leave(false)
 		case 2:
 			var in restoreInput
 			if err := rlp.DecodeStrict(f.Bytes[10:], &in); err != nil {
-				return nil, err
+				if p.untilEnd < 0 {
+					return nil, err
+				}
+				p.steps = p.steps[:p.untilEnd]
+				i = len(root.Source.Frames)
+				continue
 			}
 			if in.Kind == inputlog.KindNewHead {
 				decoded, e := inputlog.Decode(in.Kind, in.Body, nil)
 				if e == nil {
 					h := decoded.(consensus.NewHead).Header
 					if h != nil && h.Number.Big().Cmp(boundary.From) >= 0 {
-						leave()
+						leave(false)
 						continue
 					}
 				}
@@ -594,7 +610,12 @@ func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWr
 			if len(p.steps) > 0 {
 				var o restoreOwnWire
 				if err := rlp.DecodeStrict(f.Bytes[10:], &o); err != nil {
-					return nil, err
+					if p.untilEnd < 0 {
+						return nil, err
+					}
+					p.steps = p.steps[:p.untilEnd]
+					i = len(root.Source.Frames)
+					continue
 				}
 				p.steps[len(p.steps)-1].own = append(p.steps[len(p.steps)-1].own, o)
 				p.steps[len(p.steps)-1].ownFrames = append(p.steps[len(p.steps)-1].ownFrames, i)
@@ -762,7 +783,7 @@ func independentRestoreAttempt(p *restorePlan, steps []restoreStep, options cons
 		a.Fed++
 		if env.err != nil {
 			a.Failed = 1
-			if step.end.cut(env.short) {
+			if step.cut(env.short) {
 				a.LastPartial = 1
 			}
 			return finish()
@@ -773,7 +794,7 @@ func independentRestoreAttempt(p *restorePlan, steps []restoreStep, options cons
 		}
 		if same, short := independentRestoreOwn(outs, step.own, own); !same {
 			a.Failed = 1
-			if step.end.cut(short) {
+			if step.cut(short) {
 				a.LastPartial = 1
 			}
 			return finish()

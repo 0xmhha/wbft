@@ -21,6 +21,7 @@ import (
 	"github.com/0xmhha/wbft/crypto/bls"
 	"github.com/0xmhha/wbft/crypto/ecdsa"
 	"github.com/0xmhha/wbft/observe/event/schema"
+	"github.com/0xmhha/wbft/observe/journal"
 	"github.com/0xmhha/wbft/observe/logcat"
 	"github.com/0xmhha/wbft/types"
 	"io"
@@ -478,6 +479,9 @@ type probe struct {
 	// lostMessage and lostBlock report whether a delivery to dst is lost.
 	lostMessage func(dst *node, code uint64, payload []byte) bool
 	lostBlock   func(from, dst *node, b *types.Block) bool
+	// walReads returns the observer of the restore of a node that starts with
+	// a journal of the identity id.
+	walReads func(n *node, id journal.Identity) runner.WALReadSourceObserver
 }
 
 type verificationKey struct {
