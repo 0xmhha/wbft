@@ -1282,14 +1282,14 @@ Some nodes cannot follow these steps:
   also without a signer. The file is derived from the chain and holds no
   votes. Take it, together with the data of the application, from a stopped
   node with the same observation policy. Without such a node, move the file
-  away and follow the steps above. The node then derives it again from the
-  blocks it stores; this fails with the same error when the application stores
-  more than `replayHeaders` blocks at a time.
+  away and follow the steps above. This works only while the head is at most
+  the `replayHeaders`-th block from the activation on. For a higher head the
+  error names the `replayHeaders` that the start needs (see
+  [docs/observation-node.md](docs/observation-node.md)).
 
 A reader that checks records against an earlier copy of the event schema
 rejects a `NODE_START` record with `app_behind`. It needs the schema that has
 the field.
-
 
 ### Epoch information before voting
 
