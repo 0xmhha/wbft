@@ -1,7 +1,9 @@
 package node
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -15,9 +17,11 @@ import (
 	"github.com/0xmhha/wbft/chain/window"
 	"github.com/0xmhha/wbft/codec"
 	wire "github.com/0xmhha/wbft/codec/window"
+	"github.com/0xmhha/wbft/consensus/runner"
 	"github.com/0xmhha/wbft/crypto/bls"
 	"github.com/0xmhha/wbft/crypto/ecdsa"
 	"github.com/0xmhha/wbft/internal/fsys"
+	"github.com/0xmhha/wbft/observe/event"
 	"github.com/0xmhha/wbft/types"
 )
 
@@ -337,8 +341,23 @@ func TestObservationStateWriteFailure(t *testing.T) {
 	disk.err = errors.New("no space left on device")
 	const advice = "observation stopped at block 2, start the node again after the cause is fixed: no space left on device"
 	var logs strings.Builder
-	n := &Node{state: started, view: &chainView{observation: f.observationRuntime}, log: slog.New(slog.NewTextHandler(&logs, nil))}
+	var events bytes.Buffer
+	n := &Node{state: started, view: &chainView{observation: f.observationRuntime}, log: slog.New(slog.NewTextHandler(&logs, nil)),
+		clock: runner.SystemClock(), ev: event.NewWriter(&events, types.Address{1}, "run-1")}
 	(&service{n: n}).OnNewHead(app.NewHead{Header: c.blocks[2].Header})
+	// The only record says so to event readers, whose schema knows it.
+	var record struct{ Kind, What, Error string }
+	if err := json.Unmarshal(events.Bytes(), &record); err != nil {
+		t.Fatalf("%v: %s", err, events.Bytes())
+	}
+	if record.Kind != string(event.Health) || record.What != "observation_unavailable" || record.Error != advice {
+		t.Errorf("event of the failed write: %s", events.Bytes())
+	}
+	if s, err := eventSchema(); err != nil {
+		t.Fatal(err)
+	} else if err := s.Validate(events.Bytes()); err != nil {
+		t.Errorf("event of the failed write: %v", err)
+	}
 	if got := logs.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=ERROR") || !strings.Contains(got, advice) {
 		t.Errorf("log of the failed write:\n%swant one error line with %q", got, advice)
 	}

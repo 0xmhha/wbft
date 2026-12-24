@@ -1,6 +1,7 @@
 package consensus
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
@@ -12,6 +13,7 @@ import (
 	"github.com/0xmhha/wbft/chain/validator"
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/observe/event"
+	"github.com/0xmhha/wbft/observe/event/schema"
 	"github.com/0xmhha/wbft/types"
 )
 
@@ -545,6 +547,37 @@ func TestValidatorStartStopOverflowAndCheckpoint(t *testing.T) {
 	}
 	if k, ok := ParseImprovement("defer_validator_start"); !ok || k != DeferValidatorStart || ValidatorStartTimer.String() != "validator_start" {
 		t.Fatal("explicit selection is not named")
+	}
+}
+
+// Event readers check the records of a waiting start with the event schema.
+func TestValidatorStartRecordsMatchEventSchema(t *testing.T) {
+	check, err := schema.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, generation := range map[string]uint64{"validator_set_unavailable": 0, "validator_start_generation_exhausted": math.MaxUint64} {
+		h, env := validatorStartHarness(t, ImprovementSet(0).With(DeferValidatorStart))
+		if err := h.s.RestoreTimerGenerations([]uint64{0, 0, 0, 0, generation}); err != nil {
+			t.Fatal(err)
+		}
+		env.set = nil
+		records := 0
+		for _, e := range outputsOf[Event](h.s.Step(env, Start{})) {
+			var raw bytes.Buffer
+			if err := event.NewWriter(&raw, h.addrs[1], "run-1").Write(e.Record, event.Stamp{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := check.Validate(raw.Bytes()); err != nil {
+				t.Errorf("%v\n%s", err, raw.Bytes())
+			}
+			if e.Record.Kind == event.Health && e.Record.Fields["what"] == what {
+				records++
+			}
+		}
+		if records != 1 {
+			t.Errorf("%d records with %s", records, what)
+		}
 	}
 }
 
