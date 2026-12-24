@@ -335,7 +335,7 @@ func (n *node) start() {
 	}
 	var walReads runner.WALReadSourceObserver
 	if f := n.s.probe.walReads; f != nil {
-		walReads = f(n, id)
+		walReads = f(n)
 	}
 	processing, workers := n.processingModel()
 	r, err := runner.New(runner.Config{Core: opts, ReplayWAL: n.spec.ReplayWAL, Manual: true, Workers: workers, NextHeight: n.spec.NextHeight, ReceiveCache: receiveOptions, ValidatorHistory: n.spec.ValidatorHistory},

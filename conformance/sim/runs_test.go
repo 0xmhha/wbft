@@ -61,8 +61,7 @@ type oneHeight struct {
 	// retries holds the views for which a node sent a ROUND-CHANGE with a
 	// prepared block of the same round.
 	retries map[*node]map[string]bool
-	lost    bool            // the lock, in a case that is known to lose it
-	sources *restoreSources // of the starts of n; nil: not checked
+	lost    bool // the lock, in a case that is known to lose it
 	stats   oneHeightStats
 }
 
@@ -259,8 +258,14 @@ func (o *oneHeight) down(point string) {
 	o.s.l.after(ms(o.r, 5, 1500), o.restart)
 }
 
-// lose chooses which records since the last sync the crash loses.
+// lose chooses which records since the last sync the crash loses. The journal
+// is not under test: it stays, so that every run can be checked at the end.
 func (o *oneHeight) lose() {
+	if o.n.alive {
+		if err := o.n.jw.Sync(); err != nil {
+			o.s.violate("test", o.n.v.address, "sync the journal: %v", err)
+		}
+	}
 	if k := o.r.IntN(3); o.n.alive && k > 0 {
 		err := o.n.log.Flush()
 		if k == 2 && err == nil {
@@ -644,43 +649,39 @@ func (o *oneHeight) trace(n *node, res *Result, f func(stepdriver.StepResult) er
 	return nil
 }
 
-// restoreSources keeps what every start of the crashing node read and
-// installed. A crash loses most of the journal of the node, so the records
-// are kept here.
+// restoreSources writes what a start read and installed to the journal.
 type restoreSources struct {
 	run     string
-	records []journal.Record
+	journal journal.Writer
 }
 
-func (r *restoreSources) CaptureRun() string { return r.run }
-func (r *restoreSources) ObserveWALRead(s journal.WALReadRec) {
-	r.records = append(r.records, journal.Record{Body: &s})
+func (r restoreSources) CaptureRun() string { return r.run }
+func (r restoreSources) ObserveWALRead(s journal.WALReadRec) {
+	r.journal.Put(journal.Record{Body: &s})
 }
-func (r *restoreSources) ObserveRestore(s journal.RestoreRec) {
-	r.records = append(r.records, journal.Record{Body: &s})
-}
-
-// walReads starts the records of a process with the head of its journal,
-// which names the configuration of the core.
-func (o *oneHeight) walReads(n *node, id journal.Identity) runner.WALReadSourceObserver {
-	if n != o.n {
-		return nil
-	}
-	o.sources.run = id.Run
-	o.sources.records = append(o.sources.records, journal.Record{Body: &journal.SegmentRec{Identity: id}})
-	return o.sources
+func (r restoreSources) ObserveRestore(s journal.RestoreRec) {
+	r.journal.Put(journal.Record{Body: &s})
 }
 
 // checkRestores follows every start of the crashing node with the independent
 // check of the journal.
 func (o *oneHeight) checkRestores() error {
-	records := o.sources.records
+	records, err := journal.ReadAll(o.n.fs, journalDir)
+	if err != nil {
+		return err
+	}
 	if o.stats.refusedStarts > 0 {
 		// The refused start is the last one, and has no core to compare.
-		if r, ok := records[len(records)-1].Body.(*journal.RestoreRec); !ok || r.Installed != 0 {
-			return fmt.Errorf("the refused start has a core")
+		i := len(records) - 1
+		for ; i >= 0; i-- {
+			if _, ok := records[i].Body.(*journal.RestoreRec); ok {
+				break
+			}
 		}
-		records = records[:len(records)-3]
+		if i < 0 || records[i].Body.(*journal.RestoreRec).Installed != 0 {
+			return fmt.Errorf("no record of the refused start")
+		}
+		records = records[:i]
 	}
 	report, err := journal.CheckRestoreSources(records, journal.CoreSourceLimits{Records: 1 << 20, Runs: 1 << 10, Steps: 1 << 20, Environments: 1 << 20, Outputs: 1 << 20, Bytes: 1 << 30})
 	if err != nil || report.Status != "consistent" {
@@ -804,9 +805,14 @@ func runOneHeight(keys []Validator, seed int64) (*oneHeight, error) {
 	if r.IntN(2) == 0 {
 		o.n.spec.WALSegmentBytes = 2 << 10
 	}
-	if seed%5 == 0 {
-		o.sources = &restoreSources{}
-		s.probe.walReads = o.walReads
+	sources := seed%5 == 0
+	if sources {
+		s.probe.walReads = func(n *node) runner.WALReadSourceObserver {
+			if n != o.n {
+				return nil
+			}
+			return restoreSources{n.runID(), n.jw}
+		}
 	}
 	for _, n := range s.nodes {
 		if n != o.n || seed/2%4 == 2 {
@@ -823,7 +829,7 @@ func runOneHeight(keys []Validator, seed int64) (*oneHeight, error) {
 	if err := o.checkRetries(res); err != nil {
 		return o, err
 	}
-	if o.sources != nil {
+	if sources {
 		if err := o.checkRestores(); err != nil {
 			return o, err
 		}
