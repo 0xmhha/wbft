@@ -182,6 +182,12 @@ func TestObservationBatchLimit(t *testing.T) {
 			}
 			rest = rest[n:]
 		}
+		// The check of a stored block derives its state from the activation on.
+		for i, b := range c.blocks[1:] {
+			if err := f.VerifyObservation(b.Header, nil); errors.Is(err, app.ErrTemporary) != (i >= int(limit)) || err != nil && i < int(limit) {
+				t.Fatalf("replayHeaders %d: stored block %v again: %v", limit, b.Header.Number, err)
+			}
+		}
 	}
 	option := c.option
 	option.ReplayHeaders = 0

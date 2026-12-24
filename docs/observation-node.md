@@ -95,6 +95,12 @@ not be derived after the block was stored. It goes on when the application has
 stored the accepted blocks and reported the last one. An application should
 therefore store blocks in small parts and report a head after each part.
 
+**Stored blocks.** The state of a block below the last reported head is derived
+from the activation on. The node therefore refuses to check the header of a
+stored block again, also with `app.ErrTemporary`, when the block is above the
+`replayHeaders`-th block from the activation on. An application should skip the
+blocks that it has stored when a synchronisation delivers them again.
+
 **A larger value is no remedy for large batches.** The check of every header in
 a batch replays all headers before it, so the cost grows at least with the
 square of the batch. Checking one batch of headers of a chain with one
