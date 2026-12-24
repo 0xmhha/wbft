@@ -666,6 +666,10 @@ func (r restoreSources) ObserveRestore(s journal.RestoreRec) {
 // checkRestores follows every start of the crashing node with the independent
 // check of the journal.
 func (o *oneHeight) checkRestores() error {
+	// A start that is refused leaves its last records in the buffer.
+	if err := o.n.jw.Sync(); err != nil {
+		return err
+	}
 	records, err := journal.ReadAll(o.n.fs, journalDir)
 	if err != nil {
 		return err
