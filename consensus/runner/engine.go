@@ -151,7 +151,7 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 		r.execute(sc)
 		snap := r.core.Snapshot()
 		r.publishSnapshot(snap, snapshotStart)
-		if err := r.writeRunStart(from, head, snap, false); err != nil {
+		if err := r.writeRunStart(from, head, snap, nil); err != nil {
 			return err
 		}
 		r.journalStep(sc, inputlog.KindStart, body, snap)
@@ -167,7 +167,7 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 		r.step = uint64(len(journalRecs))
 		snap := r.core.Snapshot()
 		r.publishSnapshot(snap, snapshotReplay)
-		if err := r.writeRunStart(from, r.env.head, snap, true); err != nil {
+		if err := r.writeRunStart(from, r.env.head, snap, plan); err != nil {
 			return err
 		}
 		r.afterReplayTimers(replayTimers[:], snap)
@@ -194,11 +194,13 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-func (r *Runner) writeRunStart(from types.Height, head *types.Header, snap *consensus.Snapshot, replayed bool) error {
+// writeRunStart writes the run start record of height from. replayed is the
+// plan the core continues, nil for a new core.
+func (r *Runner) writeRunStart(from types.Height, head *types.Header, snap *consensus.Snapshot, replayed *replayPlan) error {
 	if r.d.WAL == nil {
 		return nil
 	}
-	rec, err := r.encodeRunnerBoundary(walRunStart, boundaryRec{From: from, Head: head, Validators: snap.Validators, PriorSource: snap.PriorSource, Replayed: replayed, LocalTimer: r.cfg.Core.Improvements.Has(consensus.ValidateRoundProposals)})
+	rec, err := r.encodeRunnerBoundary(walRunStart, boundaryRec{From: from, Head: head, Validators: snap.Validators, PriorSource: snap.PriorSource, Replayed: replayed != nil, LocalTimer: r.cfg.Core.Improvements.Has(consensus.ValidateRoundProposals)})
 	if err != nil {
 		return err
 	}
@@ -207,7 +209,11 @@ func (r *Runner) writeRunStart(from types.Height, head *types.Header, snap *cons
 		r.halt(err)
 		return err
 	}
-	r.boundary = append(r.boundary, pos)
+	if replayed != nil {
+		// A later replay of the height starts where this one did.
+		pos = replayed.pos
+	}
+	r.noteHeight(from, pos)
 	return nil
 }
 
@@ -270,7 +276,8 @@ func (r *Runner) stopEngine(reason string) {
 
 // replayPlan is the part of the log a replay feeds.
 type replayPlan struct {
-	boundary    int // original record index; -1 when no eligible boundary
+	boundary    int          // original record index; -1 when no eligible boundary
+	pos         wal.Position // place of the boundary record
 	pending     []deferredRecord
 	head        *types.Header
 	vs          *validator.Set
@@ -286,7 +293,7 @@ type replayPlan struct {
 // the next end-of-height record, at a run start that did not continue a
 // replay, or at a new head of height from or above.
 func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
-	recs, _, err := r.readReplayWAL()
+	recs, positions, err := r.readReplayWAL()
 	if err != nil {
 		if r.cfg.Core.RoundChangeRetry != nil {
 			return nil, fmt.Errorf("%w: %v", errRoundChangeRetryWAL, err)
@@ -343,7 +350,7 @@ func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 	if r.cfg.Core.Improvements.Has(consensus.BindPriorHead) && b.PriorSource == nil {
 		return nil, errPriorHeadWAL
 	}
-	plan := &replayPlan{boundary: start, head: b.Head, vs: b.Validators, priorSource: b.PriorSource, gens: b.timerGenerations()}
+	plan := &replayPlan{boundary: start, pos: positions[start], head: b.Head, vs: b.Validators, priorSource: b.PriorSource, gens: b.timerGenerations()}
 	var cur *walStep
 	flush := func() {
 		if cur != nil {

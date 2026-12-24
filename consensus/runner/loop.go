@@ -13,6 +13,7 @@ import (
 	"github.com/0xmhha/wbft/consensus"
 	"github.com/0xmhha/wbft/consensus/inputlog"
 	"github.com/0xmhha/wbft/consensus/privval"
+	"github.com/0xmhha/wbft/consensus/wal"
 	"github.com/0xmhha/wbft/internal/faultpoint"
 	"github.com/0xmhha/wbft/observe/event"
 	"github.com/0xmhha/wbft/observe/journal"
@@ -370,14 +371,8 @@ func (r *Runner) endHeight(snap *consensus.Snapshot, gens [4]uint64) {
 			r.halt(err)
 			return
 		}
-		r.boundary = append(r.boundary, pos)
-		if keep := r.d.WAL.Options().KeepHeights; len(r.boundary) > keep {
-			oldest := r.boundary[len(r.boundary)-keep]
-			r.boundary = r.boundary[len(r.boundary)-keep:]
-			if err := r.d.WAL.RemoveBefore(oldest.Segment); err != nil {
-				r.log.Warn("wal prune failed", "err", err)
-			}
-		}
+		r.noteHeight(b.From, pos)
+		r.pruneWAL(b.From)
 	}
 	faultpoint.Hit(r.d.Faults, faultpoint.EndHeightAfter)
 	if jw, ok := r.d.Journal.(interface{ NoteHead(types.Height) }); ok {
@@ -385,6 +380,37 @@ func (r *Runner) endHeight(snap *consensus.Snapshot, gens [4]uint64) {
 	}
 	r.lastOwn = map[ownKey][]byte{}
 	r.floorSkip = map[string]bool{}
+}
+
+// heightStart is the place in the write-ahead log where a replay of a height
+// starts.
+type heightStart struct {
+	height types.Height
+	pos    wal.Position
+}
+
+// noteHeight records that a replay of height starts at pos.
+func (r *Runner) noteHeight(height types.Height, pos wal.Position) {
+	r.heights = slices.DeleteFunc(r.heights, func(h heightStart) bool { return h.height.Cmp(height) == 0 })
+	r.heights = append(r.heights, heightStart{height, pos})
+}
+
+// pruneWAL removes the segments a replay of the last KeepHeights heights,
+// the last of which is height, does not need. It counts heights, not
+// records: a core that starts again within a height continues its records,
+// and a node whose application lost its last block needs them all.
+func (r *Runner) pruneWAL(height types.Height) {
+	keep := uint64(r.d.WAL.Options().KeepHeights)
+	r.heights = slices.DeleteFunc(r.heights, func(h heightStart) bool {
+		return h.height.Cmp(height) > 0 || h.height.AddUint64(keep).Cmp(height) <= 0
+	})
+	oldest := r.heights[0].pos.Segment
+	for _, h := range r.heights {
+		oldest = min(oldest, h.pos.Segment)
+	}
+	if err := r.d.WAL.RemoveBefore(oldest); err != nil {
+		r.log.Warn("wal prune failed", "err", err)
+	}
 }
 
 // execute runs the outputs of one step in order.

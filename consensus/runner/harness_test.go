@@ -330,6 +330,7 @@ type tnode struct {
 	signer         *privval.FileSigner
 	log            *wal.Log
 	opts           consensus.Options
+	walOptions     wal.Options
 	// noJournal boots the runner without a message journal.
 	noJournal                 bool
 	receiveCache              *transport.ReceiveLedgerOptions
@@ -396,7 +397,7 @@ func (n *tnode) boot() {
 	if n.opts.Improvements.Has(consensus.DeferValidatorStart) || n.opts.RoundChangeDomain != nil {
 		openWAL = wal.OpenStrict
 	}
-	log, _, err := openWAL(n.fs, "/wal", wal.Options{})
+	log, _, err := openWAL(n.fs, "/wal", n.walOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
