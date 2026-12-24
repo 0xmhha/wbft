@@ -264,8 +264,8 @@ const (
 	DisconnectInvalidSigners
 	// PauseOnResync stops the core during a synchronisation after the first
 	// one when the application reports a gap of at least a minimum, and
-	// starts it again when the synchronisation ends or the head stops
-	// advancing for a limit. It departs from SNET-SYNC-030, which stops the
+	// starts it again when the synchronisation ends or does not advance the
+	// head for a limit. It departs from SNET-SYNC-030, which stops the
 	// core only before the first synchronisation completed.
 	PauseOnResync
 	// RequireLowSMessages ignores a received message whose outer signature

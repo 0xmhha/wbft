@@ -127,10 +127,12 @@ type Node struct {
 	firstSync          bool // a synchronisation completed in this process
 	// The state of the improvement pause_on_resync, under syncMu: the core
 	// is stopped for a resynchronisation (resyncPaused) since the head
-	// resyncHead, the stall timer resyncStall wakes the sync loop through
-	// resyncWake, and resyncStallUsed keeps a synchronisation whose stall
-	// started the core from stopping it again.
+	// resyncHead, resyncSynced tells that the synchronisation reported a
+	// head since then, the stall timer resyncStall wakes the sync loop
+	// through resyncWake, and resyncStallUsed keeps a synchronisation whose
+	// stall started the core from stopping it again.
 	resyncPaused    bool
+	resyncSynced    bool
 	resyncStallUsed bool
 	resyncHead      types.Height
 	resyncStall     runner.Timer

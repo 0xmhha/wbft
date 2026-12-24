@@ -1,12 +1,16 @@
 package node
 
 import (
+	"errors"
 	"time"
 
 	"github.com/0xmhha/wbft/app"
+	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/consensus"
+	"github.com/0xmhha/wbft/consensus/runner"
 	"github.com/0xmhha/wbft/observe/event"
 	"github.com/0xmhha/wbft/observe/journal"
+	"github.com/0xmhha/wbft/types"
 )
 
 // Default limits of the improvement pause_on_resync.
@@ -145,7 +149,7 @@ func (n *Node) applySync(s *app.SyncState, request uint64) {
 		}
 		head := n.d.App.Head()
 		n.syncMu.Lock()
-		n.resyncPaused, n.resyncHead = true, head.Number
+		n.resyncPaused, n.resyncHead, n.resyncSynced = true, head.Number, false
 		n.armResyncStall(maxStall)
 		n.syncMu.Unlock()
 	case s.Syncing && !first && n.r.Running():
@@ -168,21 +172,65 @@ func (n *Node) applySync(s *app.SyncState, request uint64) {
 	n.finishSync(rec, ev)
 }
 
+// noteSyncedHead notes a head the synchronisation stored, the progress that
+// keeps a pause of pause_on_resync.
+func (n *Node) noteSyncedHead() {
+	if !n.coreImprovements.Has(consensus.PauseOnResync) {
+		return
+	}
+	n.syncMu.Lock()
+	n.resyncSynced = true
+	n.syncMu.Unlock()
+}
+
+// resyncAdvanced reports whether the synchronisation stored a head since
+// the pause or the last check. A block that arrived by propagation is not
+// its progress. A new head that no path reported yet counts as progress:
+// the application reports a batch of the synchronisation when it is
+// complete, and a batch can take longer than the stall limit. The caller
+// holds syncMu.
+func (n *Node) resyncAdvanced(head *types.Header) bool {
+	if n.resyncSynced {
+		return true
+	}
+	if head.Number.Cmp(n.resyncHead) == 0 {
+		return false
+	}
+	_, reported := n.paths.get(codec.BlockHash(head))
+	return !reported
+}
+
+// startAtHead starts the core at the application's head. Blocks can arrive
+// while the core is stopped, so a start that is refused because the head
+// moved since it was read is tried again.
+func (n *Node) startAtHead() error {
+	const attempts = 3
+	var err error
+	for range attempts {
+		if err = n.r.Start(n.ctx, n.d.App.Head().Number.AddUint64(1)); !errors.Is(err, runner.ErrStartPoint) {
+			break
+		}
+	}
+	return err
+}
+
 // handleResyncStall checks a pause of pause_on_resync when its stall timer
-// fires: a head that advanced since the pause or the last check re-arms
-// the timer; a head that did not starts the core, and the synchronisation
+// fires: progress of the synchronisation since the pause or the last check
+// re-arms the timer; without it the core starts, and the synchronisation
 // does not stop it again. The peer's claimed gap is not verified, so the
 // stall limit bounds a pause that a false claim caused.
 func (n *Node) handleResyncStall() {
 	minGap, maxStall := n.resyncLimits()
+	// Read before syncMu is taken: the application can report a head
+	// (OnNewHead takes syncMu) while it holds the lock of its head.
+	head := n.d.App.Head()
 	n.syncMu.Lock()
 	if !n.resyncPaused {
 		n.syncMu.Unlock()
 		return
 	}
-	head := n.d.App.Head()
-	if head.Number.Cmp(n.resyncHead) != 0 {
-		n.resyncHead = head.Number
+	if n.resyncAdvanced(head) {
+		n.resyncHead, n.resyncSynced = head.Number, false
 		n.armResyncStall(maxStall)
 		n.syncMu.Unlock()
 		return
@@ -208,7 +256,7 @@ func (n *Node) handleResyncStall() {
 	if ev != nil {
 		rec.EventBefore, rec.EventsAvailable = ev.Seq(), true
 	}
-	if err := n.r.Start(n.ctx, head.Number.AddUint64(1)); err != nil {
+	if err := n.startAtHead(); err != nil {
 		rec.Failed = true
 		n.log.Warn("start the core after a stalled resynchronisation", "err", err)
 	}
