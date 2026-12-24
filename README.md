@@ -1147,7 +1147,10 @@ so the stall limit bounds a pause that a false claim causes. Synchronisations
 that end without success and without a stored block share the limit, so one
 after the other cannot hold the core for longer. After the limit was used, no
 synchronisation stops the core until one succeeded or ended after it stored a
-block. Blocks that arrive by propagation during the pause do not extend it. An
+block. Blocks that arrive by propagation during the pause do not extend it, and
+neither does a rewind of the head. One case cannot be told from a block of the
+synchronisation: a propagated block that the application stored but had not
+reported yet when the limit is checked gives the pause the limit once more. An
 application that does not report a gap is never paused.
 
 With the setting the node declares `Core.SyncTrace = 2`. Its sync records add

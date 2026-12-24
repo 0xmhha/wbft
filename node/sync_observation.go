@@ -261,15 +261,15 @@ func (n *Node) noteSyncedHead() {
 
 // resyncAdvanced reports whether the synchronisation stored a head since
 // the pause or the last check. A block that arrived by propagation is not
-// its progress. A new head that no path reported yet counts as progress:
-// the application reports a batch of the synchronisation when it is
-// complete, and a batch can take longer than the stall limit. The caller
-// holds syncMu.
+// its progress, and neither is a rewind. A higher head that no path reported
+// yet counts as progress: the application reports a batch of the
+// synchronisation when it is complete, and a batch can take longer than the
+// stall limit. The caller holds syncMu.
 func (n *Node) resyncAdvanced(head *types.Header) bool {
 	if n.resyncSynced {
 		return true
 	}
-	if head.Number.Cmp(n.resyncHead) == 0 {
+	if head.Number.Cmp(n.resyncHead) <= 0 {
 		return false
 	}
 	_, reported := n.paths.get(codec.BlockHash(head))
