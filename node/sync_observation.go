@@ -80,6 +80,7 @@ func (n *Node) armResyncStall(d time.Duration) {
 	if n.resyncStall != nil {
 		n.resyncStall.Stop()
 	}
+	n.resyncDue = n.clock.Mono() + d
 	n.resyncStall = n.clock.AfterFunc(d, func() {
 		select {
 		case n.resyncWake <- struct{}{}:
@@ -282,15 +283,18 @@ func (n *Node) startAtHead() error {
 // limit_first_sync_stop limits, when its stall timer fires: progress of the
 // synchronisation since the pause or the last check re-arms the timer;
 // without it the core starts, and no synchronisation stops it until the
-// limit is renewed (see noteSyncEnd). The peer's claimed gap is not verified,
-// so the stall limit bounds a pause that a false claim caused.
+// limit is renewed (see noteSyncEnd). A signal that is handled before the
+// timer is due comes from an earlier pause, which ended before the node
+// handled it; the timer of this pause still signals. The peer's claimed gap
+// is not verified, so the stall limit bounds a pause that a false claim
+// caused.
 func (n *Node) handleResyncStall() {
 	minGap, maxStall := n.resyncLimits()
 	// Read before syncMu is taken: the application can report a head
 	// (OnNewHead takes syncMu) while it holds the lock of its head.
 	head := n.d.App.Head()
 	n.syncMu.Lock()
-	if !n.resyncPaused {
+	if !n.resyncPaused || n.clock.Mono() < n.resyncDue {
 		n.syncMu.Unlock()
 		return
 	}
