@@ -338,10 +338,12 @@ func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 		if cp != nil && (r.nextHeight == nil || cp.Limits != r.nextHeight.limits) {
 			return nil, errors.New("runner: next-height checkpoint limits differ")
 		}
-		if x.From.Cmp(from) != 0 {
+		if rec.Kind != walEndHeight && x.Replayed {
 			continue
 		}
-		if rec.Kind == walEndHeight || !x.Replayed {
+		// pruneWAL also counts the heights before this process.
+		r.noteHeight(x.From, positions[i])
+		if x.From.Cmp(from) == 0 {
 			start, b = i, x
 		}
 	}

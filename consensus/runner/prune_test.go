@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -85,57 +86,63 @@ func TestCoreStartsDoNotShortenTheKeptHeights(t *testing.T) {
 }
 
 // After the end of every height the log starts with the segment that a replay
-// of the ended height starts in: starts of the core and of the process neither
-// shorten nor lengthen what stays.
-func TestPrunedLogStartsAtTheEndedHeight(t *testing.T) {
-	k := newKeys(t, 4)
-	n := newTNode(t, k, 1)
-	n.walOptions = wal.Options{SegmentBytes: 2048}
-	n.boot()
-	first := uint64(0)
-	for number := uint64(10); number < 20; number++ {
-		b := block(t, number, byte(number), k.addrs[(number-9)%4], codec.BlockHash(n.chain.head))
-		// A core that has handled a message continues its height.
-		n.deliver(0, codec.CodePrepare, k.vote(t, 0, codec.CodePrepare, view(number, 0), b))
-		for range number % 4 {
-			n.restartCore()
-		}
-		if number%3 == 0 {
-			n.crash()
+// of the oldest kept height starts in: starts of the core and of the process
+// neither shorten nor lengthen what stays.
+func TestPrunedLogStartsAtTheOldestKeptHeight(t *testing.T) {
+	for _, keep := range []uint64{2, 4} {
+		t.Run(fmt.Sprintf("keep %d", keep), func(t *testing.T) {
+			k := newKeys(t, 4)
+			n := newTNode(t, k, 1)
+			n.walOptions = wal.Options{SegmentBytes: 2048, KeepHeights: int(keep)}
 			n.boot()
-		}
-		n.importHead(b.Header)
+			first := uint64(0)
+			for number := uint64(10); number < 24; number++ {
+				b := block(t, number, byte(number), k.addrs[(number-9)%4], codec.BlockHash(n.chain.head))
+				// A core that has handled a message continues its height.
+				n.deliver(0, codec.CodePrepare, k.vote(t, 0, codec.CodePrepare, view(number, 0), b))
+				for range number % 4 {
+					n.restartCore()
+				}
+				if number%3 == 0 {
+					n.crash()
+					n.boot()
+				}
+				n.importHead(b.Header)
+				// The kept heights are the new one and those before it.
+				oldest := max(10, number+2-keep)
 
-		segments, err := wal.Segments(n.fs, "/wal")
-		if err != nil {
-			t.Fatal(err)
-		}
-		recs, positions, err := wal.ReadAll(n.fs, "/wal")
-		if err != nil {
-			t.Fatal(err)
-		}
-		start := -1
-		for i, rec := range recs {
-			if rec.Kind != walRunStart && rec.Kind != walEndHeight {
-				continue
+				segments, err := wal.Segments(n.fs, "/wal")
+				if err != nil {
+					t.Fatal(err)
+				}
+				recs, positions, err := wal.ReadAll(n.fs, "/wal")
+				if err != nil {
+					t.Fatal(err)
+				}
+				start := -1
+				for i, rec := range recs {
+					if rec.Kind != walRunStart && rec.Kind != walEndHeight {
+						continue
+					}
+					x, _, err := decodeRunnerBoundary(rec)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if x.From.Cmp(types.HeightFromUint64(oldest)) == 0 && (rec.Kind == walEndHeight || !x.Replayed) {
+						start = i
+					}
+				}
+				if start < 0 {
+					t.Fatalf("height %d: the log lost the start of height %d", number, oldest)
+				}
+				if got, want := segments[0].Index, positions[start].Segment; got != want {
+					t.Errorf("height %d: the log starts at segment %d, height %d at segment %d", number, got, oldest, want)
+				}
+				first = segments[0].Index
 			}
-			x, _, err := decodeRunnerBoundary(rec)
-			if err != nil {
-				t.Fatal(err)
+			if first == 0 {
+				t.Fatal("no segment was removed")
 			}
-			if x.From.Cmp(types.HeightFromUint64(number)) == 0 && (rec.Kind == walEndHeight || !x.Replayed) {
-				start = i
-			}
-		}
-		if start < 0 {
-			t.Fatalf("height %d: the log lost the start of the height", number)
-		}
-		if got, want := segments[0].Index, positions[start].Segment; got != want {
-			t.Errorf("height %d: the log starts at segment %d, the height at segment %d", number, got, want)
-		}
-		first = segments[0].Index
-	}
-	if first == 0 {
-		t.Fatal("no segment was removed")
+		})
 	}
 }
