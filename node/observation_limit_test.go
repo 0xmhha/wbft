@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -320,8 +321,9 @@ func (f *failingFS) OpenFile(name string, flag int, perm fs.FileMode) (fsys.File
 }
 
 // TestObservationStateWriteFailure: when the node cannot write state.rlp it
-// refuses later headers and proposals because of its own state. It does not
-// call the headers invalid. A new start goes on.
+// logs that and refuses later headers and proposals because of its own
+// state. It does not call the headers invalid. The log and the refusals say
+// that the node must be started again, and a new start goes on.
 func TestObservationStateWriteFailure(t *testing.T) {
 	c := newObservedChain(t, 3)
 	f := c.follower(t, 4)
@@ -333,14 +335,22 @@ func TestObservationStateWriteFailure(t *testing.T) {
 	}
 	f.store(t, c.blocks[2])
 	disk.err = errors.New("no space left on device")
-	if err := f.adopt(c.blocks[2].Header); !errors.Is(err, disk.err) {
-		t.Fatalf("adopt: %v, want %v", err, disk.err)
+	const advice = "observation stopped at block 2, start the node again after the cause is fixed: no space left on device"
+	var logs strings.Builder
+	n := &Node{state: started, view: &chainView{observation: f.observationRuntime}, log: slog.New(slog.NewTextHandler(&logs, nil))}
+	(&service{n: n}).OnNewHead(app.NewHead{Header: c.blocks[2].Header})
+	if got := logs.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=ERROR") || !strings.Contains(got, advice) {
+		t.Errorf("log of the failed write:\n%swant one error line with %q", got, advice)
 	}
 	wantLocal := func(what string, err error) {
 		t.Helper()
-		if !errors.Is(err, app.ErrTemporary) || !errors.Is(err, disk.err) {
-			t.Errorf("%s: %v, want %v with the cause", what, err, app.ErrTemporary)
+		if !errors.Is(err, app.ErrTemporary) || !errors.Is(err, disk.err) || strings.Count(err.Error(), advice) != 1 {
+			t.Errorf("%s: %v, want %v with the cause and %q", what, err, app.ErrTemporary, advice)
 		}
+	}
+	// A later head changes neither the block nor the cause.
+	if err := f.adopt(c.blocks[3].Header); !errors.Is(err, disk.err) || err.Error() != advice {
+		t.Errorf("a later head: %v, want %q", err, advice)
 	}
 	wantLocal("check of the next header", f.VerifyObservation(c.blocks[3].Header, nil))
 	_, err := f.prepare(&types.Header{Number: types.HeightFromUint64(3), ParentHash: codec.BlockHash(c.blocks[2].Header)})

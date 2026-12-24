@@ -75,8 +75,11 @@ the refused start names the blocks and says how to start.
 
 A state/checkpoint failure makes observation verification/building unavailable
 until the node starts again, for example when the disk is full while the node
-writes `state.rlp`. The node then refuses headers and proposals with
-`app.ErrTemporary`: the failure says nothing about the header.
+writes `state.rlp`. The node logs an error that names the block and the cause,
+and emits a `HEALTH` event with `what` = `observation_unavailable`. It then
+refuses headers and proposals with `app.ErrTemporary`: the failure says nothing
+about the header (see "Temporary refusals"). Fix the cause and start the node
+again.
 Witness spool errors are exposed separately. `wbft_nodeInfo.observation`
 reports the policy digest, H, activation, k, latest matured and last settled
 intervals, local witness count/drops/errors and availability. These counters
@@ -93,9 +96,10 @@ use different values.
 **Smallest value.** The configuration accepts 1, but use at least 2. An
 application stores block N before it reports N as the head, and a block N+1 that
 a peer sends can be checked in between. Its check then replays block N, and with
-the value 1 the node refuses N+1. An application may disconnect the peer that
-sent a refused block, although the peer did nothing wrong. An application that
-stores several blocks before it reports a head needs one more than that number.
+the value 1 the node refuses N+1. An application that stores several blocks
+before it reports a head needs one more than that number. The blocks of all
+paths count together, for example those of a synchronisation and those that
+peers send meanwhile.
 
 **Batches.** An application that checks many headers before it reports a head
 makes the replay longer with every header. The node accepts only the first
@@ -109,7 +113,13 @@ therefore store blocks in small parts and report a head after each part.
 from the activation on. The node therefore refuses to check the header of a
 stored block again, also with `app.ErrTemporary`, when the block is above the
 `replayHeaders`-th block from the activation on. An application should skip the
-blocks that it has stored when a synchronisation delivers them again.
+blocks that it has stored when a synchronisation delivers them again. A block
+can also be stored and reported on one path between the moment another path
+looked for it and the moment that path checks its header.
+
+**No value prevents every refusal.** A larger value makes the refusals above
+rarer at most: the chain grows beyond every value, and a failed write of
+`state.rlp` does not depend on it.
 
 **A larger value is no remedy for large batches.** The check of every header in
 a batch replays all headers before it, so the cost grows at least with the
@@ -136,6 +146,22 @@ enough. This happens to a node of an earlier version that stored one block more
 than it could replay. Start with that value, and go back to the usual one after
 the node stored a new block, which writes `state.rlp` again. The same applies
 to a node without `state.rlp` whose head is far above the activation.
+
+## Temporary refusals
+
+A header check that ends with `app.ErrTemporary` says something about this node
+and nothing about the header. For such a block an application should
+
+- keep the peer that sent it, and not record the block as bad;
+- get the block again later, unless it is stored by then;
+- wait before it tries again. After a failed write of `state.rlp` every check
+  fails until the node starts again, so retries without a pause never end.
+
+A node with `commit_watchdog` should also have `ignore_local_bad_blocks`. When
+the import of a decided block fails and the application does not record the
+block as bad, `commit_watchdog` alone keeps the node in the decided view until
+the block arrives on another path or enough other validators change the round.
+With both settings, the next round timeout starts the next round.
 
 ## JSON configuration
 
