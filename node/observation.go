@@ -185,8 +185,10 @@ func observationRead(fs fsys.FS, path string, limit uint64) ([]byte, error) {
 	return data, nil
 }
 func observationWrite(fs fsys.FS, path string, data []byte) error {
+	// A process that ended while it wrote leaves its temporary file; write
+	// over it.
 	temp := path + ".tmp"
-	f, err := fs.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, err := fs.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
@@ -306,6 +308,19 @@ func (r *observationRuntime) stateAt(parent *types.Header, chain types.ChainRead
 	}
 	return state, nil
 }
+
+// childState derives the state of parent for the check or the build of its
+// child. The replay limit and a state that this node could not take over or
+// write depend on the node, not on the child: they are app.ErrTemporary, so
+// that the application does not take the child for invalid.
+func (r *observationRuntime) childState(parent *types.Header, chain types.ChainReader) (*window.State, error) {
+	state, err := r.stateAt(parent, chain, 1)
+	if err != nil && (r.unavailable != nil || errors.Is(err, errReplayLimit)) {
+		return nil, fmt.Errorf("%w: %w", app.ErrTemporary, err)
+	}
+	return state, err
+}
+
 func (r *observationRuntime) VerifyObservation(h *types.Header, parents []*types.Header) error {
 	if h.Number.Cmp(r.cfg.Policy.Activation) < 0 {
 		return nil
@@ -313,10 +328,7 @@ func (r *observationRuntime) VerifyObservation(h *types.Header, parents []*types
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	chain := observationChain{r.chain, parents}
-	state, err := r.stateAt(chain.HeaderByHash(h.ParentHash), chain, 1)
-	if errors.Is(err, errReplayLimit) {
-		return fmt.Errorf("%w: %w", app.ErrTemporary, err)
-	}
+	state, err := r.childState(chain.HeaderByHash(h.ParentHash), chain)
 	if err != nil {
 		return err
 	}
@@ -355,11 +367,11 @@ func (r *observationRuntime) recover() error {
 				break
 			}
 			if walked >= r.cfg.ReplayHeaders || current.Number.Cmp(r.cfg.Policy.Activation) <= 0 {
-				return r.outOfReach(head, types.MustHeightFromBig(hint.Height))
+				return r.outOfReach(head, types.MustHeightFromBig(hint.Height), hint.Hash)
 			}
 			previous := r.chain.HeaderByHash(current.ParentHash)
 			if previous == nil || previous.Number.AddUint64(1).Cmp(current.Number) != 0 || codec.BlockHash(previous) != current.ParentHash {
-				return r.outOfReach(head, types.MustHeightFromBig(hint.Height))
+				return r.outOfReach(head, types.MustHeightFromBig(hint.Height), hint.Hash)
 			}
 			current = previous
 		}
@@ -384,15 +396,30 @@ func (r *observationRuntime) recover() error {
 	return nil
 }
 
-// outOfReach says what to do about a state.rlp of the block at, which is not
-// among the last ReplayHeaders ancestors of the head.
-func (r *observationRuntime) outOfReach(head *types.Header, at types.Height) error {
-	if d, ok := head.Number.Sub(at); ok && d.CmpUint64(r.cfg.ReplayHeaders) > 0 {
+// outOfReach says what to do about a state.rlp of the block hash at height at,
+// which is not among the last ReplayHeaders ancestors of the head. A larger
+// ReplayHeaders helps only when it is an ancestor further below.
+func (r *observationRuntime) outOfReach(head *types.Header, at types.Height, hash types.Hash) error {
+	if d, ok := head.Number.Sub(at); ok && r.storedAncestor(head, at, hash) {
 		return fmt.Errorf("%w (%d) from state.rlp (block %v) up to the head (block %v): start with replayHeaders %v until the node stored a new block",
 			errReplayLimit, r.cfg.ReplayHeaders, at, head.Number, d)
 	}
-	return fmt.Errorf("%w: state.rlp is of block %v, which is not an ancestor of the head (block %v): take the data of the application and state.rlp from a node with the same policy, or move state.rlp away and %s",
+	return fmt.Errorf("%w: state.rlp is of block %v, which is not a stored ancestor of the head (block %v): take the data of the application and state.rlp from a node with the same policy, or move state.rlp away and %s",
 		window.ErrHistory, at, head.Number, r.replayFromActivation(head))
+}
+
+// storedAncestor reports whether the stored headers lead from head down to the
+// block hash at height at.
+func (r *observationRuntime) storedAncestor(head *types.Header, at types.Height, hash types.Hash) bool {
+	current := head
+	for current.Number.Cmp(at) > 0 {
+		previous := r.chain.HeaderByHash(current.ParentHash)
+		if previous == nil || previous.Number.AddUint64(1).Cmp(current.Number) != 0 {
+			return false
+		}
+		current = previous
+	}
+	return codec.BlockHash(current) == hash
 }
 
 // replayFromActivation says how to start at the head without a state.rlp.
@@ -439,7 +466,7 @@ func (s *service) PrepareObservation(_ context.Context, h *types.Header) (*types
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	parent := r.chain.HeaderByHash(h.ParentHash)
-	state, err := r.stateAt(parent, r.chain, 1)
+	state, err := r.childState(parent, r.chain)
 	if err != nil {
 		return nil, err
 	}

@@ -73,7 +73,10 @@ ancestry is bounded by `historyWalk` and `replayHeaders`; a nearer independently
 trusted checkpoint is needed when those bounds are insufficient. The error of
 the refused start names the blocks and says how to start.
 
-A state/checkpoint failure makes observation verification/building unavailable.
+A state/checkpoint failure makes observation verification/building unavailable
+until the node starts again, for example when the disk is full while the node
+writes `state.rlp`. The node then refuses headers and proposals with
+`app.ErrTemporary`: the failure says nothing about the header.
 Witness spool errors are exposed separately. `wbft_nodeInfo.observation`
 reports the policy digest, H, activation, k, latest matured and last settled
 intervals, local witness count/drops/errors and availability. These counters
@@ -85,7 +88,14 @@ To derive the state of a block, a node replays the headers after the last head
 the application reported, or from the activation on when there is no state yet.
 `replayHeaders` is the largest number of headers of one such replay. It is a
 local bound: it is not part of the policy digest, and nodes of one network can
-use different values. The smallest value is 1.
+use different values.
+
+**Smallest value.** The configuration accepts 1, but use at least 2. An
+application stores block N before it reports N as the head, and a block N+1 that
+a peer sends can be checked in between. Its check then replays block N, and with
+the value 1 the node refuses N+1. An application may disconnect the peer that
+sent a refused block, although the peer did nothing wrong. An application that
+stores several blocks before it reports a head needs one more than that number.
 
 **Batches.** An application that checks many headers before it reports a head
 makes the replay longer with every header. The node accepts only the first
