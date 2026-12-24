@@ -81,17 +81,18 @@ func TestResyncStallCountsSyncedHeads(t *testing.T) {
 	}
 }
 
-// movingHeadApp stores a block right after the read of its head that brings
-// reads to zero.
+// movingHeadApp stores a block right after each of the last moves reads of
+// its head until reads is zero.
 type movingHeadApp struct {
 	*testApp
 	t     *testing.T
+	moves int32
 	reads atomic.Int32
 }
 
 func (a *movingHeadApp) Head() *types.Header {
 	h := a.testApp.Head()
-	if a.reads.Add(-1) == 0 {
+	if left := a.reads.Add(-1); left >= 0 && left < a.moves {
 		addHead(a.t, a.testApp)
 	}
 	return h
@@ -103,7 +104,7 @@ func TestResyncStallStartsWhenTheHeadMoves(t *testing.T) {
 	for reads := int32(1); reads <= 3; reads++ {
 		key := testKey(0)
 		cj, g := testGenesis(t, key)
-		a := &movingHeadApp{testApp: newTestApp(cj, g), t: t}
+		a := &movingHeadApp{testApp: newTestApp(cj, g), t: t, moves: 1}
 		n, err := New(Config{DataDir: "/data", Improvements: []string{"pause_on_resync"}, ResyncPauseMaxStall: time.Hour},
 			Deps{App: a, Authority: a, fs: fsys.NewMem(), key: key})
 		if err != nil {

@@ -1101,7 +1101,10 @@ and processing identities are distinct: the latest-state queue can supersede
 requests or handle one request more than once. When later states supersede a
 successful end of a synchronisation, the latest such success is still handled,
 before the latest state, so the first success is not lost. The first-success
-guard and the engine stop/start policy are unchanged.
+guard and the engine stop/start policy are unchanged. A start of the core that
+is refused because the head moved while the node read it is tried again, and
+the state is handled again when the head moved at every attempt; each handling
+that did not start the core is recorded as failed.
 
 Each processed record retains the selected state, the guard and running state
 before/after handling, the actual action, and whether its control call failed.
