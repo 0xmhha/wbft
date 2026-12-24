@@ -185,6 +185,7 @@ func (s *service) OnNewHead(ev app.NewHead) {
 	}
 	if view.observation != nil {
 		if err := view.observation.adopt(ev.Header); err != nil {
+			s.n.log.Error("the node cannot check or build blocks any more", "err", err)
 			s.n.emit(event.Record{Kind: event.Health, Fields: map[string]any{"what": "observation_unavailable", "error": err.Error()}})
 			return
 		}

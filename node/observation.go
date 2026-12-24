@@ -446,8 +446,10 @@ func (r *observationRuntime) adopt(h *types.Header) error {
 		}
 	}
 	if err != nil {
-		r.unavailable = err
-		return err
+		if r.unavailable == nil {
+			r.unavailable = fmt.Errorf("observation stopped at block %v, start the node again after the cause is fixed: %w", h.Number, err)
+		}
+		return r.unavailable
 	}
 	r.state = state
 	r.anchor = codec.BlockHash(h)
