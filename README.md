@@ -423,7 +423,9 @@ two runs of one scenario write identical event files and journals. Every
 run checks agreement, that no honest node signs two values in one view,
 progress, the header rules of every stored block, and that a write-ahead
 log replay never differs from the original run. Fault points (build tag
-`wbft_faults`) crash a node between two durable steps.
+`wbft_faults`) crash a node between two durable steps. One of these tests
+crashes a node several times in one height, also with the loss of its newest
+block, and checks that it keeps its lock and sends no vote with other bytes.
 
 Scheduled `engine_stop` and `engine_start` actions pause consensus on the same
 runner while the node's application, block synchronisation and transport remain
@@ -1269,6 +1271,24 @@ the block that was decided at height L: the node gives that block to the
 application again. In both cases the validator goes on with the lock and the
 votes that the log holds, and the sign state refuses a different vote for the
 same view.
+
+The same is true for every later start within that height. The replay takes the
+runs of the height one after the other: the records from before the
+application took over the block, and those of every later run that continued
+from them. A crash can cut the records of the last step of a run short. The
+run after it went on without that step, so the replay leaves it out. When the
+runs do not fit together, the node replays only the records from before the
+block, which is what versions did that did not join the runs. Such a version
+can still read the log.
+
+Known limit: with `bind_prior_head`, `RoundChangeRetry` or `NextHeight` the
+replay leaves out no step. When the cut step is among the records from before
+the block, such a node refuses to start. When it comes later, the node starts
+from the records from before the block only, and without a lock that a later
+run got. The sign state still refuses a second vote for a view. It also
+refuses a ROUND-CHANGE of the height without that lock, so the validator does
+not help to change the round until it gets a newer lock or the height ends.
+The height can stop only if the validators without it are no quorum.
 
 For this the log keeps the current height and the one before it, however often
 the core or the process started within them. When a height ends, the node

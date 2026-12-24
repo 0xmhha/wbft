@@ -61,7 +61,24 @@ type restoreStep struct {
 	env       [][]byte
 	own       []restoreOwnWire
 	ownFrames []int
+	end       restoreRunEnd
 }
+
+// restoreRunEnd says what a failed step means: nothing at a step inside a
+// run; a cut when records are missing at the last step of a run that a later
+// run continued; a cut in any case at the last step of a plan of one run.
+type restoreRunEnd uint8
+
+const (
+	restoreRunGoesOn restoreRunEnd = iota
+	restoreRunJoined
+	restoreRunLast
+)
+
+func (e restoreRunEnd) cut(short bool) bool {
+	return e == restoreRunLast || e == restoreRunJoined && short
+}
+
 type restorePlan struct {
 	retryMaximumMs uint64
 	boundary       uint64
@@ -70,6 +87,8 @@ type restorePlan struct {
 	prior          *consensus.PriorHeadSource
 	gens           []uint64
 	steps          []restoreStep
+	// untilEnd is the number of steps before the first end of the height.
+	untilEnd int
 }
 type restoredCoreSeed struct {
 	model     *coreSourceRun
@@ -257,7 +276,7 @@ func reconstructRestoreSourcesBudget(records []Record, limits CoreSourceLimits, 
 			if consensus.ImprovementSet(w.improvements).Has(consensus.DeferValidatorStart) {
 				return unavailable("validator_start_profile")
 			}
-			plan, err := independentRestorePlan(root.read, s.From, w)
+			plan, err := independentRestorePlan(root.read, s.From, w, s.Version == RestoreRunsSourceVersion)
 			if errors.Is(err, errRestoreNextHeight) {
 				return unavailable("next_height_not_supported")
 			}
@@ -297,24 +316,23 @@ func reconstructRestoreSourcesBudget(records []Record, limits CoreSourceLimits, 
 				}
 				return unavailable("unsupported_retry_configuration")
 			}
-			count := len(plan.steps)
+			tries := restoreTries{plan: plan, steps: plan.steps, runs: s.Version == RestoreRunsSourceVersion,
+				strict: w.retry.Profile != 0 || s.Version == RestoreRunsSourceVersion && options.Improvements.Has(consensus.BindPriorHead)}
 			var core *consensus.State
 			var expected RestoreAttempt
 			var restoredTimers [4]*consensus.ArmTimer
 			for i, attempt := range s.Attempts {
-				if i > 0 {
-					if w.retry.Profile != 0 || expected.Failed == 0 || expected.LastPartial == 0 || count == 0 {
-						return bad("unexpected_restore_retry")
-					}
-					count--
+				if i > 0 && !tries.next(expected) {
+					return bad("unexpected_restore_retry")
 				}
+				count := len(tries.steps)
 				if uint64(count)+1 > limits.Steps-steps {
 					return unavailable("step_limit")
 				}
 				if err := budget.core(CoreSourceLimits{Steps: uint64(count) + 1}); err != nil {
 					return unavailable(err.Error())
 				}
-				for _, step := range plan.steps[:count] {
+				for _, step := range tries.steps {
 					if err := budget.core(CoreSourceLimits{Environments: uint64(len(step.env))}); err != nil {
 						return unavailable(err.Error())
 					}
@@ -329,7 +347,7 @@ func reconstructRestoreSourcesBudget(records []Record, limits CoreSourceLimits, 
 				if budget != nil {
 					outputAllowance = min(outputAllowance, budget.left.Core.Outputs)
 				}
-				core, expected, outCount, err = independentRestoreAttempt(plan, count, options, outputAllowance, func(outs []consensus.Output) {
+				core, expected, outCount, err = independentRestoreAttempt(plan, tries.steps, options, outputAllowance, func(outs []consensus.Output) {
 					for _, out := range outs {
 						switch o := out.(type) {
 						case consensus.ArmTimer:
@@ -365,6 +383,9 @@ func reconstructRestoreSourcesBudget(records []Record, limits CoreSourceLimits, 
 			if expected.Failed != 0 {
 				return unavailable("failed_restore_not_supported")
 			}
+			if tries.runs && !tries.several() {
+				return bad("restore_version_changed")
+			}
 			if s.Replayed != 1 || s.Steps != expected.Steps || s.Snapshot != expected.Snapshot || !slices.Equal(s.Generations, expected.Generations) || !sameRestoreOwn(s.Own, expected.Own) {
 				return bad("installed_restore_state_changed")
 			}
@@ -372,7 +393,7 @@ func reconstructRestoreSourcesBudget(records []Record, limits CoreSourceLimits, 
 				return unavailable("step_exhausted")
 			}
 			var ownFrames []int
-			for _, step := range plan.steps[:count] {
+			for _, step := range tries.steps {
 				ownFrames = append(ownFrames, step.ownFrames...)
 			}
 			seeds[key] = restoredCoreSeed{model: &coreSourceRun{state: core, next: s.Steps + 1, head: bytes.Clone(planHeadBytes(plan))}, ready: position, config: w, timers: restoredTimers, own: expected.Own, read: root.read, readIndex: root.index, installed: s, ownFrames: ownFrames}
@@ -406,9 +427,50 @@ func reconstructRestoreSourcesBudget(records []Record, limits CoreSourceLimits, 
 	return report, seeds, nil
 }
 
+// restoreTries derives the tries of a restore from the outcome of the try
+// before.
+type restoreTries struct {
+	plan   *restorePlan
+	steps  []restoreStep // of the current try
+	runs   bool          // the record is of RestoreRunsSourceVersion
+	strict bool          // the profile does not replay without a cut step
+	// dropped: a step before the last one was dropped; shorter: the current
+	// steps are those before the first end of the height.
+	dropped, shorter bool
+}
+
+// several reports whether the tries needed RestoreRunsSourceVersion.
+func (t *restoreTries) several() bool { return t.dropped || t.plan.untilEnd < len(t.plan.steps) }
+
+// next moves to the steps of the next try; false when there is none.
+func (t *restoreTries) next(failed RestoreAttempt) bool {
+	if failed.Failed == 0 {
+		return false
+	}
+	if failed.LastPartial != 0 && !t.strict {
+		cut := int(failed.Fed) - 1
+		t.dropped = t.dropped || cut != len(t.steps)-1
+		t.steps = slices.Delete(slices.Clone(t.steps), cut, cut+1)
+		return true
+	}
+	if !t.runs || t.shorter || !t.several() {
+		return false
+	}
+	t.shorter = true
+	t.steps = slices.Clone(t.plan.steps[:t.plan.untilEnd])
+	for i := range t.steps {
+		t.steps[i].end = restoreRunGoesOn
+	}
+	t.steps[len(t.steps)-1].end = restoreRunLast
+	return true
+}
+
 func planHeadBytes(p *restorePlan) []byte { b, _ := codec.EncodeHeader(p.head); return b }
 
-func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWriter) (*restorePlan, error) {
+// independentRestorePlan selects the steps of height from. With runs it goes
+// on behind an end of the height, as RestoreRunsSourceVersion does; without,
+// it ends there.
+func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWriter, runs bool) (*restorePlan, error) {
 	if consensus.ImprovementSet(expected.improvements).Has(consensus.DeferValidatorStart) {
 		return nil, errRestoreValidatorStart
 	}
@@ -467,32 +529,47 @@ func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWr
 			return nil, err
 		}
 	}
-	for i := start + 1; i < len(root.Source.Frames); i++ {
+	left := false // behind an end of the height
+	leave := func() {
+		if !left && p.untilEnd < 0 {
+			p.untilEnd = len(p.steps)
+		}
+		left = true
+	}
+	p.untilEnd = -1
+	for i := start + 1; i < len(root.Source.Frames) && (runs || !left); i++ {
 		f := root.Source.Frames[i]
-		if (f.Bytes[8] == 3 || f.Bytes[8] == 4) && (f.Bytes[9] == 1 || f.Bytes[9] == 6) {
-			b, prior, err := decodeRestoreBoundary(f.Bytes[8], f.Bytes[10:])
+		format, kind := f.Bytes[8], f.Bytes[9]
+		if format != 1 && (format != 3 && format != 4 || kind != 1 && kind != 6) || left && kind != 1 {
+			continue
+		}
+		switch kind {
+		case 1:
+			b, prior, err := decodeRestoreBoundary(format, f.Bytes[10:])
 			if err != nil {
-				return nil, err
+				if format != 1 {
+					return nil, err
+				}
+				leave()
+				continue
 			}
-			if f.Bytes[9] == 6 || b.Replayed != 1 || b.From == nil || b.From.String() != from {
-				return p, nil
+			if b.Replayed != 1 || b.From == nil || b.From.String() != from {
+				leave()
+				continue
 			}
-			if (p.prior == nil) != (prior == nil) || p.prior != nil && (p.prior.ValidateHead(p.head) != nil || prior.ValidateHead(p.head) != nil || consensus.ValsetDigest(p.prior.Validators) != consensus.ValsetDigest(prior.Validators) || (p.prior.Validators == nil) != (prior.Validators == nil)) {
+			if left && (len(p.steps) == 0 || !sameRestoreStart(boundary, b, p.prior, prior)) {
+				i = len(root.Source.Frames)
+				continue
+			}
+			if format != 1 && ((p.prior == nil) != (prior == nil) || p.prior != nil && (p.prior.ValidateHead(p.head) != nil || prior.ValidateHead(p.head) != nil || consensus.ValsetDigest(p.prior.Validators) != consensus.ValsetDigest(prior.Validators) || (p.prior.Validators == nil) != (prior.Validators == nil))) {
 				return nil, ErrRestoreSource
 			}
-			continue
-		}
-		if f.Bytes[8] != 1 {
-			continue
-		}
-		switch f.Bytes[9] {
-		case 1:
-			var b restoreBoundary
-			if rlp.DecodeStrict(f.Bytes[10:], &b) != nil || b.Replayed != 1 || b.From == nil || b.From.String() != from {
-				return p, nil
+			if n := len(p.steps); runs && !left && n > 0 && sameRestoreStart(boundary, b, p.prior, prior) {
+				p.steps[n-1].end = restoreRunJoined
 			}
+			left = false
 		case 6:
-			return p, nil
+			leave()
 		case 2:
 			var in restoreInput
 			if err := rlp.DecodeStrict(f.Bytes[10:], &in); err != nil {
@@ -503,7 +580,8 @@ func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWr
 				if e == nil {
 					h := decoded.(consensus.NewHead).Header
 					if h != nil && h.Number.Big().Cmp(boundary.From) >= 0 {
-						return p, nil
+						leave()
+						continue
 					}
 				}
 			}
@@ -523,7 +601,35 @@ func independentRestorePlan(root *WALReadRec, from string, expected coreSourceWr
 			}
 		}
 	}
+	if p.untilEnd < 0 {
+		p.untilEnd = len(p.steps)
+	}
+	if n := len(p.steps); n > 0 {
+		p.steps[n-1].end = restoreRunLast
+		if p.untilEnd < n {
+			p.steps[n-1].end = restoreRunJoined
+		}
+	}
 	return p, nil
+}
+
+// sameRestoreStart reports whether two boundaries of one height have the same
+// head, validator set and prior source.
+func sameRestoreStart(a, b restoreBoundary, priorA, priorB *consensus.PriorHeadSource) bool {
+	if !sameRestoreHead(a.Head, b.Head) || a.HasSet != b.HasSet || a.Policy != b.Policy || !slices.Equal(a.Addrs, b.Addrs) || !slices.EqualFunc(a.Keys, b.Keys, bytes.Equal) {
+		return false
+	}
+	if priorA == nil || priorB == nil {
+		return priorA == priorB
+	}
+	return priorA.MatchesLookup(priorB.Number, priorB.Parent) && priorA.Hash == priorB.Hash && priorA.Round.Cmp(priorB.Round) == 0 &&
+		(priorA.Validators == nil) == (priorB.Validators == nil) && consensus.ValsetDigest(priorA.Validators) == consensus.ValsetDigest(priorB.Validators)
+}
+
+func sameRestoreHead(a, b []byte) bool {
+	x, errA := codec.DecodeHeader(a)
+	y, errB := codec.DecodeHeader(b)
+	return errA == nil && errB == nil && codec.BlockHash(x) == codec.BlockHash(y)
 }
 
 type restoreStartEnv struct {
@@ -558,7 +664,7 @@ func (e *restoreStartEnv) IsBadBlock(types.Hash) bool { return false }
 
 var errRestoreOutputLimit = errors.New("restore output limit")
 
-func independentRestoreAttempt(p *restorePlan, count int, options consensus.Options, outputLimit uint64, capture func([]consensus.Output)) (*consensus.State, RestoreAttempt, uint64, error) {
+func independentRestoreAttempt(p *restorePlan, steps []restoreStep, options consensus.Options, outputLimit uint64, capture func([]consensus.Output)) (*consensus.State, RestoreAttempt, uint64, error) {
 	if err := types.ValidateRoundChangeDomain(options.Config, options.RoundChangeDomain); err != nil {
 		return nil, RestoreAttempt{}, 0, err
 	}
@@ -573,7 +679,7 @@ func independentRestoreAttempt(p *restorePlan, count int, options consensus.Opti
 		return nil, RestoreAttempt{}, 0, ErrRestoreSource
 	}
 	core := consensus.NewState(options)
-	a := RestoreAttempt{Inputs: uint64(count), Generations: make([]uint64, 4), Timers: make([][]byte, 4)}
+	a := RestoreAttempt{Inputs: uint64(len(steps)), Generations: make([]uint64, 4), Timers: make([][]byte, 4)}
 	own := map[uint64][]byte{}
 	var outputCount uint64
 	finish := func() (*consensus.State, RestoreAttempt, uint64, error) {
@@ -637,7 +743,7 @@ func independentRestoreAttempt(p *restorePlan, count int, options consensus.Opti
 		return core, a, outputCount, err
 	}
 	a.Steps = 1
-	for i, step := range p.steps[:count] {
+	for _, step := range steps {
 		in, err := inputlog.Decode(step.in.Kind, step.in.Body, nil)
 		if err != nil {
 			a.Failed = 1
@@ -656,7 +762,7 @@ func independentRestoreAttempt(p *restorePlan, count int, options consensus.Opti
 		a.Fed++
 		if env.err != nil {
 			a.Failed = 1
-			if i == count-1 {
+			if step.end.cut(env.short) {
 				a.LastPartial = 1
 			}
 			return finish()
@@ -665,9 +771,9 @@ func independentRestoreAttempt(p *restorePlan, count int, options consensus.Opti
 			a.Failed = 1
 			return finish()
 		}
-		if !independentRestoreOwn(outs, step.own, own) {
+		if same, short := independentRestoreOwn(outs, step.own, own); !same {
 			a.Failed = 1
-			if i == count-1 {
+			if step.end.cut(short) {
 				a.LastPartial = 1
 			}
 			return finish()
@@ -680,7 +786,9 @@ func independentRestoreAttempt(p *restorePlan, count int, options consensus.Opti
 	return finish()
 }
 
-func independentRestoreOwn(outs []consensus.Output, records []restoreOwnWire, last map[uint64][]byte) bool {
+// independentRestoreOwn compares the own messages of a step with its records.
+// short reports that records are missing.
+func independentRestoreOwn(outs []consensus.Output, records []restoreOwnWire, last map[uint64][]byte) (same, short bool) {
 	i := 0
 	for _, out := range outs {
 		b, ok := out.(consensus.Broadcast)
@@ -688,36 +796,36 @@ func independentRestoreOwn(outs []consensus.Output, records []restoreOwnWire, la
 			continue
 		}
 		if i >= len(records) {
-			return false
+			return false, true
 		}
 		r := records[i]
 		i++
 		if b.Msg == nil || uint64(b.Msg.Code) != r.Code {
-			return false
+			return false, false
 		}
 		if r.Refused == 1 {
 			if r.Seq == nil || r.Round == nil || b.Msg.View.Sequence.Big().Cmp(r.Seq) != 0 || b.Msg.View.Round.Big().Cmp(r.Round) != 0 {
-				return false
+				return false, false
 			}
 			continue
 		}
 		m, err := codec.DecodeMessage(codec.Code(r.Code), r.Payload)
 		if err != nil {
-			return false
+			return false, false
 		}
 		want, err := codec.SigningPayload(m, false, nil)
 		if err != nil {
-			return false
+			return false, false
 		}
 		copy := *b.Msg
 		copy.Seal = m.Seal
 		got, err := codec.SigningPayload(&copy, false, nil)
 		if err != nil || !bytes.Equal(got, want) {
-			return false
+			return false, false
 		}
 		last[r.Code] = r.Payload
 	}
-	return i == len(records)
+	return i == len(records), false
 }
 func sameRestoreAttempt(a, b RestoreAttempt) bool {
 	x, e := rlp.Encode(&a)

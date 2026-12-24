@@ -16,6 +16,7 @@ import (
 
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/consensus"
+	"github.com/0xmhha/wbft/consensus/privval"
 	"github.com/0xmhha/wbft/consensus/runner"
 	"github.com/0xmhha/wbft/crypto/bls"
 	"github.com/0xmhha/wbft/crypto/ecdsa"
@@ -460,8 +461,23 @@ type simulation struct {
 	refused  int
 	damaged  int
 	ctx      context.Context
+	probe    probe
 
 	lightChecks []LightCheck
+}
+
+// probe lets a test steer a run and look at it. Nil functions do nothing.
+type probe struct {
+	// crash reports whether node n crashes at a fault point.
+	crash func(n *node, point string) bool
+	// signing sees every request to the signer of a node, signed its answer.
+	signing func(n *node, m *codec.Message)
+	signed  func(n *node, req privval.VoteRequest, signature []byte, err error)
+	// sent sees every message a node hands to its transport.
+	sent func(n *node, code uint64, payload []byte)
+	// lostMessage and lostBlock report whether a delivery to dst is lost.
+	lostMessage func(dst *node, code uint64, payload []byte) bool
+	lostBlock   func(from, dst *node, b *types.Block) bool
 }
 
 type verificationKey struct {

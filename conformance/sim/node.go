@@ -109,6 +109,9 @@ func (n *node) runID() string {
 
 // faults is the fault-point handler of the node.
 func (n *node) faults(name string) {
+	if f := n.s.probe.crash; f != nil && f(n, name) {
+		panic(crashSignal{point: name})
+	}
 	for _, f := range n.s.sc.Faults {
 		if f.Node != n.v.address || f.Point != name {
 			continue
@@ -589,12 +592,18 @@ type recSigner struct {
 }
 
 func (s recSigner) SignVote(req privval.VoteRequest) (privval.VoteSignature, error) {
+	if f := s.n.s.probe.signing; f != nil {
+		f(s.n, req.Msg)
+	}
 	sig, err := s.FileSigner.SignVote(req)
 	switch {
 	case err == nil:
 		s.n.s.noteSigned(s.n, req.Msg)
 	case privval.IsRefusal(err) && !s.n.adversary:
 		s.n.s.refused++
+	}
+	if f := s.n.s.probe.signed; f != nil {
+		f(s.n, req, sig.Signature, err)
 	}
 	return sig, err
 }

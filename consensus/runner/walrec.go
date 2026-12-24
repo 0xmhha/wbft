@@ -177,7 +177,22 @@ type walStep struct {
 	env      [][]byte
 	own      []ownRec
 	index    int // position of the input record
+	end      runEnd
 }
+
+// runEnd says how a run of the core ended after a step.
+type runEnd uint8
+
+const (
+	// runGoesOn: the run handled another input, so the step is complete.
+	runGoesOn runEnd = iota
+	// runJoined: a later run continued the replay of this one. A crash may
+	// have cut the records of the step short.
+	runJoined
+	// runLast: the end of a plan of one run. Any difference between the
+	// records and the replay of the step counts as a cut.
+	runLast
+)
 
 // CommitRequest is a decided block the write-ahead log handed to the
 // application.

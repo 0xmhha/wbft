@@ -3,6 +3,7 @@ package runner
 import (
 	"container/heap"
 	"context"
+	"log/slog"
 	"math/big"
 	"math/rand/v2"
 	"strconv"
@@ -331,6 +332,7 @@ type tnode struct {
 	log            *wal.Log
 	opts           consensus.Options
 	walOptions     wal.Options
+	logger         *slog.Logger
 	// noJournal boots the runner without a message journal.
 	noJournal                 bool
 	receiveCache              *transport.ReceiveLedgerOptions
@@ -378,6 +380,14 @@ func newTNode(t *testing.T, k *keys, self int) *tnode {
 
 // boot opens the logs and the signer and starts a runner (a process start).
 func (n *tnode) boot() {
+	n.t.Helper()
+	if err := n.tryBoot(); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+// tryBoot is boot; it returns the error of the engine start.
+func (n *tnode) tryBoot() error {
 	t := n.t
 	if err := n.fs.MkdirAll("/pv", 0o700); err != nil {
 		t.Fatal(err)
@@ -428,7 +438,7 @@ func (n *tnode) boot() {
 		InboxFailureSources: n.inboxFailureSources, ReceiveFailureDiagnostics: n.receiveFailureDiagnostics,
 		SignerCalls: n.signerCalls, CoreSteps: n.coreSteps, TimerSources: n.timerSources, AppQueueSources: n.appQueueSources, FinalizeSources: n.finalizeSources, InboxSources: n.inboxSources, InternalSources: n.internalSources, SelectionSources: n.selectionSources, ReceiveDispatchSources: n.receiveDispatchSources, WALReadSources: n.walReadSources, WALReadSourceLimits: n.walReadSourceLimits,
 		Signer: s, WAL: log, Clock: n.clock, Events: n.events, Journal: jw, Rand: rand.New(rand.NewPCG(1, 2)).IntN,
-		Refused: func(code uint64) { n.refused = append(n.refused, code) }}
+		Logger: n.logger, Refused: func(code uint64) { n.refused = append(n.refused, code) }}
 	if n.noJournal {
 		d.Journal = nil
 	}
@@ -438,9 +448,10 @@ func (n *tnode) boot() {
 	}
 	n.r = r
 	if err := r.Start(context.Background(), n.chain.head.Number.AddUint64(1)); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	r.Pump()
+	return nil
 }
 
 // crash drops the runner and what was not synced.

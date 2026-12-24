@@ -89,7 +89,7 @@ func TestValidatorStartIndependentRestoreCannotSkipUnknownProfile(t *testing.T) 
 		if err != nil || report.Status != "unavailable" || report.Reason != "validator_start_profile" {
 			t.Fatal("unsupported original prefix became consistent", format, report, err)
 		}
-		_, err = independentRestorePlan(read, "10", coreSourceWriter{improvements: id.Core.Improvements})
+		_, err = independentRestorePlan(read, "10", coreSourceWriter{improvements: id.Core.Improvements}, false)
 		if !errors.Is(err, errRestoreValidatorStart) {
 			t.Fatal("independent old planner skipped selected profile", err)
 		}
