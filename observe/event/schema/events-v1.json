@@ -284,6 +284,16 @@
           ]
         },
         "handshake": { "enum": ["start", "refinalize", "start_after_rollback", "refuse"] },
+        "app_behind": {
+          "description": "The head of the application was more than one height below the last height that the write-ahead log ended. Only a node without a signer starts then, with handshake start.",
+          "type": "object",
+          "properties": {
+            "head": { "$ref": "#/$defs/decimal" },
+            "wal_last_end": { "$ref": "#/$defs/decimal" }
+          },
+          "required": ["head", "wal_last_end"],
+          "additionalProperties": false
+        },
         "improvements": {
           "type": "array",
           "items": {

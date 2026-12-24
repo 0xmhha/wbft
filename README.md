@@ -163,13 +163,14 @@ Milestone **W3a (node and application interface)** is in progress:
   it a floor no signature followed is cleared, and `NODE_START.sign_floor`
   reports `set`, `kept` or `cleared`), runs the
   start-up handshake with the application head (finalizing a decided block
-  again when needed), loads the authority snapshot of the head and starts the
-  core at head + 1 with the restart-safety rules. A validator keeps a
-  message journal in `<data dir>/journal` unless `Config.Journal.Disabled`
-  is set; `cmd/wbft-replay` replays it. The node implements the
-  `Consensus` service (proposal fields, epoch information, header
-  verification, head and synchronisation notifications) on top of the header
-  and epoch rules.
+  again when needed, and refusing a node with a signer whose application is
+  behind, see "Starting behind the write-ahead log"), loads the authority
+  snapshot of the head and starts the core at head + 1 with the
+  restart-safety rules. A validator keeps a message journal in
+  `<data dir>/journal` unless `Config.Journal.Disabled` is set;
+  `cmd/wbft-replay` replays it. The node implements the `Consensus` service
+  (proposal fields, epoch information, header verification, head and
+  synchronisation notifications) on top of the header and epoch rules.
 - `mempool`: the transaction pool. Validity is decided by the application's
   admission hook; the pool keeps per-sender nonce lists (executable and
   waiting), de-duplicates, bounds its size, rechecks after every new head
@@ -1222,19 +1223,72 @@ its head may not start again. `Start` then returns one of these errors:
   key, whatever its settings.
 - `node: finalize the decided block N again: ...`: the write-ahead log holds a
   decided block above the head, and its import failed again. Without such a
-  block the node starts, because the state of the head is available.
+  block the node starts, because the state of the head is available. This
+  error also applies to a node without a validator key.
 
 Fetching blocks and state is the application's part. Let it complete its head,
-then start the node with the same write-ahead log and sign state. Measured
-with four validators, both cases started again this way, the validator voted
-and no signature was refused. Where the state was missing, the validator
-also voted again without a restart once the application reported the completed
-head and the end of the synchronisation.
+then start the node with the same write-ahead log and sign state. When the
+application then reports a head below the heights this node recorded, the next
+section applies. Measured with four validators, both cases started again this
+way, the validator voted and no signature was refused. Where the state was
+missing, the validator also voted again without a restart once the application
+reported the completed head and the end of the synchronisation.
 
 The setting shares `Core.SyncTrace = 2` and the optional record fields with
 `pause_on_resync`. The limited stop has no reason and carries the limit; the
 start after the limit has the reason `resync_stall` with the first-success
 guard still unset.
+
+### Starting behind the write-ahead log
+
+At the start the node compares the head H of the application with what it
+recorded itself: L, the last height that the write-ahead log ended, and S, the
+highest signed height or the sign floor. A head more than one height below one
+of them means that the application lost blocks, for example because its data
+was deleted or replaced by an older copy.
+
+- A node with a signer does not start. The error wraps `ErrStartRefused` and
+  `runner.ErrAppBehind` and names the heights: `node: start refused: runner:
+  the application is behind the write-ahead log or the sign state: the head is
+  H, the log ended height L, the sign state reaches height S`.
+- A node without a signer starts, so that the application can get the missing
+  blocks from the network. It runs no consensus core and signs nothing. It
+  compares only L, because it does not read the sign state. It logs one
+  warning with `head` and `wal_last_end`, and `NODE_START` has the handshake
+  `start` and the field `app_behind` with the same two heights. The records of
+  the log and the sign state stay as they are.
+
+To bring a validator back, start it without the signer on the same data
+directory and with the same settings, wait until its head is the head of the
+network, stop it, and start it with the signer.
+
+The start with the signer checks less than this advice, because the node does
+not know the head of the network. It is accepted from H = max(L, S) - 1 on. It
+is also accepted at H = max(L, S) - 2 when S = L + 1 and the log still holds
+the block that was decided at height L: the node gives that block to the
+application again. In both cases the validator goes on with the lock and the
+votes that the log holds, and the sign state refuses a different vote for the
+same view.
+
+Some nodes cannot follow these steps:
+
+- `RoundChangeRetry`, `defer_validator_start` and the chain rule
+  `roundChangeDomain`: a node without a signer cannot open the write-ahead log
+  of a validator that used one of them. Give the application the blocks in
+  another way, for example its data from another node, and start with the
+  signer.
+- `Observation`: while `observation/state.rlp` belongs to a block above the
+  head, every start fails with `window: authenticated history unavailable`,
+  also without a signer. The file is derived from the chain and holds no
+  votes. Take it, together with the data of the application, from a stopped
+  node with the same observation policy. Without such a node, move the file
+  away and follow the steps above. The node then derives it again from the
+  blocks it stores; this fails with the same error when the application stores
+  more than `replayHeaders` blocks at a time.
+
+A reader that checks records against an earlier copy of the event schema
+rejects a `NODE_START` record with `app_behind`. It needs the schema that has
+the field.
 
 
 ### Epoch information before voting

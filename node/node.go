@@ -320,7 +320,8 @@ func (n *Node) Runner() *runner.Runner {
 //  3. open the write-ahead log and the sign state, and set the sign floor
 //     of a taken-over key;
 //  4. compare the application head with the log and the sign state, and
-//     finalize again a decided block the application did not store;
+//     finalize again a decided block the application did not store; a node
+//     without a signer also starts when the application is further behind;
 //  5. load the authority snapshot of the head;
 //  6. connect the transport and start the core at head + 1.
 func (n *Node) Start(ctx context.Context) error {
@@ -570,9 +571,20 @@ func (n *Node) start(ctx context.Context) error {
 		}
 	}
 	act, cr, err := runner.Handshake(head.Number, st, signHeight)
+	var appBehind map[string]any
 	switch act {
 	case runner.Refuse:
-		return refuse("%v", err)
+		if n.signer != nil {
+			return fmt.Errorf("%w: %w: %s", ErrStartRefused, err, behindHeights(head.Number, st.LastEnd, signHeight))
+		}
+		// A node without a signer runs no core and signs nothing: it can take
+		// the missing blocks from the network. The log and the sign state stay
+		// as they are for the start with a signer, which compares them again.
+		// Without a sign height only the end of the log can be ahead.
+		appBehind = map[string]any{"head": head.Number.String(), "wal_last_end": st.LastEnd.String()}
+		n.log.Warn("the application is behind the write-ahead log; the node starts because it has no signer, and did not read the sign state. "+
+			"Do not start it with a signer before its head is the head of the network", "head", head.Number.String(), "wal_last_end", st.LastEnd.String())
+		act = runner.StartNormal
 	case runner.Refinalize:
 		if _, err := n.d.App.FinalizeBlock(ctx, app.FinalizeRequest{Block: cr.Block, Round: cr.Round}); err != nil {
 			return fmt.Errorf("node: finalize the decided block %v again: %w", cr.Block.Header.Number, err)
@@ -602,7 +614,7 @@ func (n *Node) start(ctx context.Context) error {
 
 	// Publish the writer only after its run boundary. Application callbacks
 	// can arrive during the startup handshake and must not take sequence zero.
-	if err := ev.Write(event.Record{Kind: event.NodeStart, Fields: n.startFields(act, recov)}, event.Stamp{Wall: n.clock.Now(), Mono: n.clock.Mono()}); err != nil {
+	if err := ev.Write(event.Record{Kind: event.NodeStart, Fields: n.startFields(act, recov, appBehind)}, event.Stamp{Wall: n.clock.Now(), Mono: n.clock.Mono()}); err != nil {
 		n.log.Warn("event write failed", "err", err)
 	}
 	n.mu.Lock()
@@ -1121,10 +1133,26 @@ func (n *Node) improvements() []rpc.Improvement {
 	return out
 }
 
-func (n *Node) startFields(act runner.HandshakeAction, recov wal.Recovery) map[string]any {
+// behindHeights names the heights of a refused handshake. signed is the
+// highest signed height or the sign floor.
+func behindHeights(head types.Height, lastEnd, signed *types.Height) string {
+	out := fmt.Sprintf("the head is %v", head)
+	if lastEnd != nil {
+		out += fmt.Sprintf(", the log ended height %v", *lastEnd)
+	}
+	if signed != nil {
+		out += fmt.Sprintf(", the sign state reaches height %v", *signed)
+	}
+	return out
+}
+
+func (n *Node) startFields(act runner.HandshakeAction, recov wal.Recovery, appBehind map[string]any) map[string]any {
 	f := map[string]any{"impl": "wbft", "mode": n.mode(), "handshake": handshakeName(act), "improvements": n.improvements(),
 		"log_profile":  logcat.ProfileID(),
 		"wal_recovery": map[string]any{"records": recov.Records, "torn_bytes": recov.TornBytes, "corrupted": len(recov.Corrupted)}}
+	if appBehind != nil {
+		f["app_behind"] = appBehind
+	}
 	f["sign_floor"] = nil
 	if n.floor != nil {
 		f["sign_floor"] = map[string]any{"height": n.floor.String(), "status": n.floorState}

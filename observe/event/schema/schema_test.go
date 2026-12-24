@@ -93,6 +93,9 @@ func TestRecords(t *testing.T) {
 		{Kind: event.NodeStart, Fields: map[string]any{"impl": "wbft", "mode": "embedded", "sign_floor": nil,
 			"rule_activations": map[string]string{"blsRandao": "18446744073709551619", "committedEpochDiligence": "8", "epochInfoInProposal": "8", "firstProposerDiligenceCap": "10", "replayPerBlockPolicy": "12"},
 			"wal_recovery":     map[string]any{"records": 0, "torn_bytes": 0, "corrupted": 0}}},
+		{Kind: event.NodeStart, Fields: map[string]any{"impl": "wbft", "mode": "embedded", "sign_floor": nil, "handshake": "start",
+			"app_behind":   map[string]any{"head": "0", "wal_last_end": "18446744073709551619"},
+			"wal_recovery": map[string]any{"records": 9, "torn_bytes": 0, "corrupted": 0}}},
 		{Kind: "MIRROR_MODE", Src: "app", Fields: map[string]any{"instance": "gov", "mode": "replay"}},
 	}
 	for _, r := range good {
@@ -119,6 +122,8 @@ func TestRecords(t *testing.T) {
 		{`{` + common + `"kind":"PROPOSAL_SUBMITTED","number":7}`, "/number: is number, not string"},
 		{`{` + common + `"kind":"PROPOSAL_SUBMITTED","number":"07"}`, "does not match"},
 		{`{` + common + `"kind":"NODE_START","impl":"wbft","mode":"embedded","sign_floor":null,"wal_recovery":{"records":0,"torn_bytes":0,"corrupted":0},"refused":"x"}`, "matches 2"},
+		{`{` + common + `"kind":"NODE_START","impl":"wbft","mode":"embedded","sign_floor":null,"wal_recovery":{"records":0,"torn_bytes":0,"corrupted":0},"app_behind":{"head":0,"wal_last_end":"3"}}`, "/app_behind/head: is number, not string"},
+		{`{` + common + `"kind":"NODE_START","impl":"wbft","mode":"embedded","sign_floor":null,"wal_recovery":{"records":0,"torn_bytes":0,"corrupted":0},"app_behind":{"head":"0"}}`, "lacks wal_last_end"},
 		{`{` + common + `"kind":"COMMIT_RESULT","number":"1","hash":"` + hash + `","ok":true,"duration_ms":-1}`, "below 0"},
 		{`{"v":1,"type":"dropped","node":"` + addr + `","run":"r","count":0,"from_seq":9}`, "below 1"},
 		{`{"v":1,"node":"` + addr + `","run":"r","seq":0.5,"t_wall":"","t_mono_ns":0,"kind":"HEALTH","what":"disconnect"}`, "/seq: is number, not integer"},
