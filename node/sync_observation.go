@@ -3,6 +3,7 @@ package node
 import (
 	"time"
 
+	"github.com/0xmhha/wbft/app"
 	"github.com/0xmhha/wbft/consensus"
 	"github.com/0xmhha/wbft/observe/event"
 	"github.com/0xmhha/wbft/observe/journal"
@@ -77,23 +78,38 @@ func (n *Node) endResyncPause() {
 	}
 }
 
-// handleSync preserves the latest-state policy: requests may be superseded,
-// and multiple wakes can handle the same request. Only actual control calls
-// get event cursors; timestamps never establish a control boundary.
+// handleSync handles the latest sync state: requests may be superseded, and
+// multiple wakes can handle the same request. The latest success that a later
+// state superseded is handled first, because it changes how that state and
+// every later one are handled: after the first success a synchronisation no
+// longer stops the core.
+func (n *Node) handleSync() {
+	n.syncMu.Lock()
+	latest, request := n.syncLatest, n.syncRequest
+	success, successRequest := n.syncSuccess, n.syncSuccessRequest
+	n.syncSuccess = nil
+	n.syncMu.Unlock()
+	if latest == nil {
+		return
+	}
+	if success != nil && success != latest {
+		n.applySync(success, successRequest)
+	}
+	n.applySync(latest, request)
+}
+
+// applySync stops or starts the core for one sync state and records it. Only
+// actual control calls get event cursors; timestamps never establish a
+// control boundary.
 //
 // With pause_on_resync, a synchronisation after the first one that reports
 // a gap of at least the minimum also stops the core, unless a stall already
 // started the core during that synchronisation.
-func (n *Node) handleSync() {
+func (n *Node) applySync(s *app.SyncState, request uint64) {
 	pauseOn := n.coreImprovements.Has(consensus.PauseOnResync)
 	minGap, maxStall := n.resyncLimits()
 	n.syncMu.Lock()
-	s := n.syncLatest
 	first := n.firstSync
-	if s == nil {
-		n.syncMu.Unlock()
-		return
-	}
 	if !s.Syncing && s.Success {
 		n.firstSync = true
 	}
@@ -101,7 +117,7 @@ func (n *Node) handleSync() {
 	if !s.Syncing {
 		n.resyncStallUsed = false
 	}
-	rec := &journal.SyncRec{Stage: "processed", Request: n.syncRequest, Operation: nextSyncSequence(&n.syncOperations),
+	rec := &journal.SyncRec{Stage: "processed", Request: request, Operation: nextSyncSequence(&n.syncOperations),
 		Syncing: s.Syncing, Success: s.Success, FirstBefore: first, FirstAfter: n.firstSync, Action: "none"}
 	if pauseOn {
 		rec.Gap, rec.GapKnown = s.Gap, s.GapKnown

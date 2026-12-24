@@ -120,7 +120,11 @@ type Node struct {
 	syncRequests   uint64
 	syncOperations uint64
 	syncWake       chan struct{}
-	firstSync      bool // a synchronisation completed in this process
+	// The latest unhandled success, kept when a later state supersedes it
+	// in syncLatest, and its identity.
+	syncSuccess        *app.SyncState
+	syncSuccessRequest uint64
+	firstSync          bool // a synchronisation completed in this process
 	// The state of the improvement pause_on_resync, under syncMu: the core
 	// is stopped for a resynchronisation (resyncPaused) since the head
 	// resyncHead, the stall timer resyncStall wakes the sync loop through

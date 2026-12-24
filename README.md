@@ -1097,9 +1097,11 @@ records alone do not establish remote delivery or complete network coverage.
 
 New node journals declare `Core.SyncTrace = 1` and record submitted sync
 states separately from their actual handling by the node. Request identities
-and processing identities are distinct: the existing latest-state queue can
-supersede requests or handle one request more than once. The first-success
-guard and the existing engine stop/start policy are unchanged.
+and processing identities are distinct: the latest-state queue can supersede
+requests or handle one request more than once. When later states supersede a
+successful end of a synchronisation, the latest such success is still handled,
+before the latest state, so the first success is not lost. The first-success
+guard and the engine stop/start policy are unchanged.
 
 Each processed record retains the selected state, the guard and running state
 before/after handling, the actual action, and whether its control call failed.

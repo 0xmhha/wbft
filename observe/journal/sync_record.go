@@ -17,7 +17,8 @@ const (
 
 // SyncRec records a submitted application sync state or its actual handling
 // by the node. Request and processing sequences are separate: notifications
-// may be superseded, and a wake can observe the same request more than once.
+// may be superseded (the latest superseded success is still handled), and a
+// wake can observe the same request more than once.
 // EventBefore and EventAfter are next-event cursors around the actual control
 // call, not values reconstructed from timestamps. A missing cursor or an
 // exhausted sequence makes the observation incomplete. Zero request or
