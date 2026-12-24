@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -31,8 +33,15 @@ type observedChain struct {
 // block after the other, so replayHeaders 1 is enough for it.
 func newObservedChain(t *testing.T, n int) *observedChain {
 	t.Helper()
+	raw, g := testGenesis(t, testKey(0))
+	return newObservedChainAt(t, n, time.Now(), raw, g)
+}
+
+// newObservedChainAt makes the first block one second after now, so two chains
+// from one genesis block with another now have other blocks above it.
+func newObservedChainAt(t *testing.T, n int, now time.Time, raw []byte, g *types.Block) *observedChain {
+	t.Helper()
 	key := testKey(0)
-	raw, g := testGenesis(t, key)
 	rules, err := types.ParseChainConfig(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +60,6 @@ func newObservedChain(t *testing.T, n int) *observedChain {
 			StateBytes: 1 << 20, CheckpointBytes: 2 << 20, AddressRows: 32},
 		Retention: types.HeightFromUint64(3), HistoryWalk: 128, ReplayHeaders: 1, WitnessItems: 64, WitnessBytes: 1 << 20, WitnessChecksPerStep: 32}}
 	f := c.follower(t, 1)
-	now := time.Now()
 	env := &header.Env{Config: rules, Chain: f.app, Now: func() time.Time { return now }, Observation: f.observationRuntime}
 	for i := 1; i <= n; i++ {
 		now = now.Add(time.Second)
@@ -171,7 +179,7 @@ func TestObservationBatchLimit(t *testing.T) {
 			f.store(t, rest[:n]...)
 			// A proposal on the last block needs the same replay as its check.
 			next := &types.Header{Number: rest[n-1].Header.Number.AddUint64(1), ParentHash: codec.BlockHash(rest[n-1].Header)}
-			if _, err := f.prepare(next); errors.Is(err, errReplayLimit) != (n == int(limit)) {
+			if _, err := f.prepare(next); errors.Is(err, errReplayLimit) != (n == int(limit)) || errors.Is(err, errReplayLimit) != errors.Is(err, app.ErrTemporary) {
 				t.Fatalf("replayHeaders %d: a proposal %d headers above the state: %v", limit, n+1, err)
 			}
 			if err := f.adopt(rest[n-1].Header); err != nil {
@@ -216,9 +224,9 @@ func TestObservationRecoveryAdvice(t *testing.T) {
 		{"one block too many", 3, 8, 4,
 			"window: authenticated history unavailable: more headers to replay than replayHeaders (4) from state.rlp (block 3) up to the head (block 8): start with replayHeaders 5 until the node stored a new block", false, 5},
 		{"state above a low head", 8, 3, 4,
-			"window: authenticated history unavailable: state.rlp is of block 8, which is not an ancestor of the head (block 3): take the data of the application and state.rlp from a node with the same policy, or move state.rlp away and start again", true, 4},
+			"window: authenticated history unavailable: state.rlp is of block 8, which is not a stored ancestor of the head (block 3): take the data of the application and state.rlp from a node with the same policy, or move state.rlp away and start again", true, 4},
 		{"state above the head", 8, 6, 4,
-			"window: authenticated history unavailable: state.rlp is of block 8, which is not an ancestor of the head (block 6): take the data of the application and state.rlp from a node with the same policy, or move state.rlp away and start with replayHeaders 6 until the node stored a new block", true, 6},
+			"window: authenticated history unavailable: state.rlp is of block 8, which is not a stored ancestor of the head (block 6): take the data of the application and state.rlp from a node with the same policy, or move state.rlp away and start with replayHeaders 6 until the node stored a new block", true, 6},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			f := c.follower(t, 9)
@@ -258,5 +266,141 @@ func TestObservationRecoveryAdvice(t *testing.T) {
 				t.Fatalf("start with the old replayHeaders: %v", err)
 			}
 		})
+	}
+}
+
+// TestObservationRecoveryAdviceOffTheChain: a larger replayHeaders does not
+// help when the stored ancestors of the head do not lead to state.rlp, so the
+// refused start does not advise one.
+func TestObservationRecoveryAdviceOffTheChain(t *testing.T) {
+	now := time.Now()
+	raw, g := testGenesis(t, testKey(0))
+	c := newObservedChainAt(t, 9, now, raw, g)
+	fork := newObservedChainAt(t, 3, now.Add(time.Hour), raw, g)
+	const want = "window: authenticated history unavailable: state.rlp is of block 3, which is not a stored ancestor of the head (block 8): " +
+		"take the data of the application and state.rlp from a node with the same policy, or move state.rlp away and start with replayHeaders 8 until the node stored a new block"
+	for name, x := range map[string]struct {
+		state *observedChain
+		gap   int // block that the application does not have
+	}{
+		"state of another branch": {state: fork},
+		"missing header":          {state: c, gap: 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := c.follower(t, 9)
+			f.store(t, x.state.blocks[1:4]...)
+			if err := f.adopt(x.state.blocks[3].Header); err != nil {
+				t.Fatal(err)
+			}
+			f.app = newTestApp(c.raw, c.blocks[0])
+			f.store(t, c.blocks[1:9]...)
+			if x.gap > 0 {
+				delete(f.app.byHash, codec.BlockHash(c.blocks[x.gap].Header))
+			}
+			for _, limit := range []uint64{2, 4, 5, 7} {
+				if err := c.restart(t, f, limit); err == nil || err.Error() != want || !errors.Is(err, window.ErrHistory) {
+					t.Errorf("replayHeaders %d:\n%v\nwant\n%s", limit, err, want)
+				}
+			}
+		})
+	}
+}
+
+// failingFS refuses to create files while err is set, as a full disk does.
+type failingFS struct {
+	fsys.FS
+	err error
+}
+
+func (f *failingFS) OpenFile(name string, flag int, perm fs.FileMode) (fsys.File, error) {
+	if f.err != nil && flag&os.O_CREATE != 0 {
+		return nil, f.err
+	}
+	return f.FS.OpenFile(name, flag, perm)
+}
+
+// TestObservationStateWriteFailure: when the node cannot write state.rlp it
+// refuses later headers and proposals because of its own state. It does not
+// call the headers invalid. A new start goes on.
+func TestObservationStateWriteFailure(t *testing.T) {
+	c := newObservedChain(t, 3)
+	f := c.follower(t, 4)
+	disk := &failingFS{FS: f.fs}
+	f.fs = disk
+	f.store(t, c.blocks[1])
+	if err := f.adopt(c.blocks[1].Header); err != nil {
+		t.Fatal(err)
+	}
+	f.store(t, c.blocks[2])
+	disk.err = errors.New("no space left on device")
+	if err := f.adopt(c.blocks[2].Header); !errors.Is(err, disk.err) {
+		t.Fatalf("adopt: %v, want %v", err, disk.err)
+	}
+	wantLocal := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, app.ErrTemporary) || !errors.Is(err, disk.err) {
+			t.Errorf("%s: %v, want %v with the cause", what, err, app.ErrTemporary)
+		}
+	}
+	wantLocal("check of the next header", f.VerifyObservation(c.blocks[3].Header, nil))
+	_, err := f.prepare(&types.Header{Number: types.HeightFromUint64(3), ParentHash: codec.BlockHash(c.blocks[2].Header)})
+	wantLocal("proposal", err)
+
+	disk.err = nil
+	if err := c.restart(t, f, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.verify(c.blocks[3:]); err != nil {
+		t.Fatalf("after a new start: %v", err)
+	}
+}
+
+// TestObservationLeftoverStateFile: a process that ended while it wrote
+// state.rlp leaves the unfinished file. The next one writes state.rlp again.
+func TestObservationLeftoverStateFile(t *testing.T) {
+	c := newObservedChain(t, 2)
+	f := c.follower(t, 4)
+	left, err := f.fs.OpenFile("/observation/state.rlp.tmp", os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := left.Write(make([]byte, 1<<16)); err != nil {
+		t.Fatal(err)
+	}
+	if err := left.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range c.blocks[1:] {
+		f.store(t, b)
+		if err := f.adopt(b.Header); err != nil {
+			t.Fatalf("adopt block %v: %v", b.Header.Number, err)
+		}
+		if err := c.restart(t, f, 1); err != nil {
+			t.Fatalf("start at block %v: %v", b.Header.Number, err)
+		}
+	}
+}
+
+// TestObservationSmallestReplayHeaders: a node can get block N+1 between the
+// moment the application stored block N and the moment it reported N as the
+// head. With replayHeaders 1 the node refuses such a block, with 2 it does not.
+func TestObservationSmallestReplayHeaders(t *testing.T) {
+	c := newObservedChain(t, 3)
+	for limit, refused := range map[uint64]bool{1: true, 2: false} {
+		f := c.follower(t, limit)
+		f.store(t, c.blocks[1])
+		if err := f.adopt(c.blocks[1].Header); err != nil {
+			t.Fatal(err)
+		}
+		f.store(t, c.blocks[2]) // not reported yet
+		if err := f.VerifyObservation(c.blocks[3].Header, nil); errors.Is(err, app.ErrTemporary) != refused || err != nil && !refused {
+			t.Errorf("replayHeaders %d: %v", limit, err)
+		}
+		if err := f.adopt(c.blocks[2].Header); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.VerifyObservation(c.blocks[3].Header, nil); err != nil {
+			t.Errorf("replayHeaders %d, after the report: %v", limit, err)
+		}
 	}
 }
