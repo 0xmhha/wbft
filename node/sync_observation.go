@@ -201,9 +201,17 @@ func (n *Node) applySync(s *app.SyncState, request uint64) {
 		}
 		n.endResyncPause()
 		n.syncMu.Unlock()
-		if err := n.r.Start(n.ctx, head.Number.AddUint64(1)); err != nil {
+		if err := n.startAtHead(); err != nil {
 			rec.Failed = true
 			n.log.Warn("start the core after synchronisation", "err", err)
+			if errors.Is(err, runner.ErrStartPoint) {
+				// Nothing else starts the core until the next
+				// synchronisation: handle the latest state again.
+				select {
+				case n.syncWake <- struct{}{}:
+				default:
+				}
+			}
 		}
 	}
 	n.finishSync(rec, ev)
@@ -239,7 +247,9 @@ func (n *Node) resyncAdvanced(head *types.Header) bool {
 
 // startAtHead starts the core at the application's head. Blocks can arrive
 // while the core is stopped, so a start that is refused because the head
-// moved since it was read is tried again.
+// moved since it was read is tried again. It returns runner.ErrStartPoint
+// when the head moved at every attempt; the caller then arranges for a
+// later start.
 func (n *Node) startAtHead() error {
 	const attempts = 3
 	var err error
@@ -268,17 +278,22 @@ func (n *Node) handleResyncStall() {
 		n.syncMu.Unlock()
 		return
 	}
-	if n.resyncAdvanced(head) {
+	used := &n.firstStallUsed
+	if n.firstSync {
+		used = &n.resyncStallUsed
+	}
+	// A pause whose limit was used is one whose start was refused: the start
+	// is due, whatever the head did since.
+	if !*used && n.resyncAdvanced(head) {
 		n.firstStallSpent = 0
 		n.beginResyncPause(head.Number, maxStall)
 		n.syncMu.Unlock()
 		return
 	}
 	n.endResyncPause()
-	if n.firstSync {
-		n.resyncStallUsed = true
-	} else {
-		n.firstStallUsed, minGap = true, 0 // the gap plays no part in this stop
+	*used = true
+	if !n.firstSync {
+		minGap = 0 // the gap plays no part in this stop
 	}
 	if n.r.Running() {
 		n.syncMu.Unlock()
@@ -302,6 +317,12 @@ func (n *Node) handleResyncStall() {
 	if err := n.startAtHead(); err != nil {
 		rec.Failed = true
 		n.log.Warn("start the core after a stalled synchronisation", "err", err)
+		if errors.Is(err, runner.ErrStartPoint) {
+			// The synchronisation may run on for long: try again at once.
+			n.syncMu.Lock()
+			n.beginResyncPause(head.Number, 0)
+			n.syncMu.Unlock()
+		}
 	}
 	n.finishSync(rec, ev)
 }
