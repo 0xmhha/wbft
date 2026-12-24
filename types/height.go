@@ -2,6 +2,7 @@ package types
 
 import (
 	"errors"
+	"log/slog"
 	"math/big"
 )
 
@@ -92,6 +93,10 @@ func (h Height) IsUint64() bool { return h.big().IsUint64() }
 // String returns h in decimal.
 func (h Height) String() string { return h.big().String() }
 
+// LogValue returns h in decimal. Without it a JSON log handler writes {},
+// because Height has no exported field.
+func (h Height) LogValue() slog.Value { return slog.StringValue(h.String()) }
+
 // RefLow64 returns the low 64 bits of h, exactly as big.Int.Uint64 does in the
 // reference implementation. Call it only at the places where the reference
 // truncates, with a "//wbft:low64 HH-nn" comment.
@@ -146,6 +151,9 @@ func (r Round) Big() *big.Int { return new(big.Int).Set(r.big()) }
 
 // String returns r in decimal.
 func (r Round) String() string { return r.big().String() }
+
+// LogValue returns r in decimal, as Height.LogValue does.
+func (r Round) LogValue() slog.Value { return slog.StringValue(r.String()) }
 
 // RefLow64 returns big.Int.Uint64 of r, the value the reference passes to
 // proposer selection and round timers.

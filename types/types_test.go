@@ -1,16 +1,39 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"math/big"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
 func two64() *big.Int { return new(big.Int).Lsh(big.NewInt(1), 64) }
+
+// Heights and rounds are logged in decimal by every handler. Their only field
+// is not exported, so the JSON handler would write {}.
+func TestLogValue(t *testing.T) {
+	h := MustHeightFromBig(new(big.Int).Add(two64(), big.NewInt(5)))
+	var b bytes.Buffer
+	for name, c := range map[string]struct {
+		handler slog.Handler
+		want    string
+	}{
+		"json": {slog.NewJSONHandler(&b, nil), `"h":"18446744073709551621","r":"3","zero":"0"}`},
+		"text": {slog.NewTextHandler(&b, nil), `h=18446744073709551621 r=3 zero=0`},
+	} { //wbft:unordered independent cases
+		b.Reset()
+		slog.New(c.handler).Info("m", "h", h, "r", RoundFromUint64(3), "zero", Height{})
+		if !strings.Contains(b.String(), c.want) {
+			t.Errorf("%s: %s, want %s", name, b.String(), c.want)
+		}
+	}
+}
 
 // The truncating accessors return what big.Int.Uint64, big.Int.Int64 and
 // uint32(big.Int.Uint64()) return for the same value, and the full value is
