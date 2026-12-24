@@ -1193,6 +1193,44 @@ the validator repeats its earlier votes and refuses a different one for the
 same view. Validity and votes are unchanged. A longer limit gives a slow
 synchronisation more time, a shorter one ends a stop without result sooner.
 
+The head of an application can move with the headers it downloads, before the
+blocks and the state are there, as in a snap synchronisation. Every such
+header counts as an advance of the head, so the limit runs out only when none
+arrives for that long, and the core then starts at the height of the last
+header, which can be the height of the network. What the validator does there
+depends on the state root of its head:
+
+- The state of that root is not available. The node gets no authority snapshot
+  of the head, so the validator accepts no proposal (HEALTH record
+  `snapshot_missing_at_preprepare`) and cannot build one. It sends only
+  ROUND-CHANGE, and the network has to reach its quorum without it.
+- The state of that root is available although the block is not stored, for
+  example because the blocks since a stored state changed nothing. Once the
+  node has the snapshot, which it loads when it is asked to build a block or
+  when it starts, the validator sends PREPARE and COMMIT. The import of the
+  decided block fails, because its parent is not stored (`COMMIT_RESULT` with
+  the error). The running node does not import that block again; its core stays
+  at the height and sends ROUND-CHANGE. A validator that can join in this way
+  should also run with `ignore_local_bad_blocks` (see "Ignoring bad-block
+  records of local causes").
+
+A node that is stopped before the application has the blocks and the state of
+its head may not start again. `Start` then returns one of these errors:
+
+- `node: start refused: authority snapshot of the head N: ...`: the state of
+  the head is not available. This check applies to every node with a validator
+  key, whatever its settings.
+- `node: finalize the decided block N again: ...`: the write-ahead log holds a
+  decided block above the head, and its import failed again. Without such a
+  block the node starts, because the state of the head is available.
+
+Fetching blocks and state is the application's part. Let it complete its head,
+then start the node with the same write-ahead log and sign state. Measured
+with four validators, both cases started again this way, the validator voted
+and no signature was refused. Where the state was missing, the validator
+also voted again without a restart once the application reported the completed
+head and the end of the synchronisation.
+
 The setting shares `Core.SyncTrace = 2` and the optional record fields with
 `pause_on_resync`. The limited stop has no reason and carries the limit; the
 start after the limit has the reason `resync_stall` with the first-success
@@ -1530,6 +1568,17 @@ ROUND-CHANGE, as after the round timeout of the default behavior. Otherwise the
 monitor would wait for a bad-block result that does not come and the node would
 stay in the decided view. Before the import result arrives, the monitor waits
 as it does for a block that is not bad.
+
+A validator whose head is only a downloaded header can get such a record for a
+block it voted for (see "Limiting the stop before the first synchronisation").
+The network decides the block with its COMMIT, the import fails at this node
+because the parent is not stored, and the application records the block as bad.
+Without the setting the next round change then releases the prepared block;
+with it the block stays prepared, provided that the application reports the
+missing parent as a local cause. Run such a validator with both settings. The
+failed import was observed in a running node; that the block is released or
+stays prepared afterwards is read from the rule above and was not observed in
+that case.
 
 Enable the setting on every validator. If a local failure hits several nodes
 at once and no node imports the block, nodes with the setting keep the lock
