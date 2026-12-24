@@ -129,17 +129,18 @@ type Node struct {
 	// limit_first_sync_stop, under syncMu: the core is stopped for a
 	// synchronisation (resyncPaused) since the head resyncHead and the time
 	// resyncSince, resyncSynced tells that the synchronisation reported a
-	// head since then, and the stall timer resyncStall wakes the sync loop
-	// through resyncWake. resyncSpent is how long synchronisations that
-	// ended without success and progress kept the core stopped; once the
-	// limit is used (resyncStallUsed) no synchronisation stops the core
-	// until the limit is renewed (noteSyncEnd).
+	// head since then, and the stall timer resyncStall, due at resyncDue,
+	// wakes the sync loop through resyncWake. resyncSpent is how long
+	// synchronisations that ended without success and progress kept the core
+	// stopped; once the limit is used (resyncStallUsed) no synchronisation
+	// stops the core until the limit is renewed (noteSyncEnd).
 	resyncPaused    bool
 	resyncSynced    bool
 	resyncStallUsed bool
 	resyncHead      types.Height
 	resyncSince     time.Duration
 	resyncSpent     time.Duration
+	resyncDue       time.Duration
 	resyncStall     runner.Timer
 	resyncWake      chan struct{}
 }

@@ -138,3 +138,30 @@ func TestResyncPauseLimitIsRenewedByProgress(t *testing.T) {
 		s.end(false)
 	}
 }
+
+// A signal of the stall timer of an earlier pause that the node handles
+// during a later pause does not end that pause: its own limit does.
+func TestResyncPauseIgnoresEarlierSignal(t *testing.T) {
+	const limit = defaultResyncPauseMaxStall
+	s := startResyncSteps(t)
+	if !s.begin() {
+		t.Fatal("no pause")
+	}
+	// The limit passes, and the synchronisation ends before the node
+	// handled the signal.
+	s.clock.advance(limit)
+	s.end(true)
+	if !s.begin() {
+		t.Fatal("no later pause")
+	}
+	s.n.handleResyncStall()
+	if s.n.Runner().Running() {
+		t.Error("the signal of the earlier pause ended the later one")
+	}
+	if stopped := s.run(2 * limit); stopped != limit {
+		t.Errorf("the later pause took %s, the limit is %s", stopped, limit)
+	}
+	if s.begin() {
+		t.Error("the same limit was used twice")
+	}
+}

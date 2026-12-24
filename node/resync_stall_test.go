@@ -124,6 +124,9 @@ func TestResyncStallStartsWhenTheHeadMoves(t *testing.T) {
 			t.Fatal("the core is not paused")
 		}
 		a.reads.Store(reads)
+		n.syncMu.Lock()
+		n.resyncDue = 0 // the limit passed
+		n.syncMu.Unlock()
 		n.handleResyncStall()
 		if !n.Runner().Running() {
 			t.Errorf("head moved after read %d: the core does not run", reads)
