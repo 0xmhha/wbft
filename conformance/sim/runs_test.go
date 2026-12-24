@@ -714,7 +714,8 @@ func (o *oneHeight) countRuns() error {
 		if m[4] != "" {
 			o.stats.shorter++
 		}
-		// Without a refused step the runs of one height always fit together.
+		// The default profile leaves out the cut steps, so the runs of one
+		// height always fit together there.
 		if tries > dropped+2 || tries > o.n.inc+3 || m[6] != "true" || m[4] != "" && !o.bindsPrior() {
 			return fmt.Errorf("start with %s", m[0])
 		}
