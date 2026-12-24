@@ -197,6 +197,49 @@ func TestCrashTornTail(t *testing.T) {
 	}
 }
 
+// The process ends after the log wrote records and before it synced them, and
+// the next process reads them all. A power loss after its start must not cut
+// them: a cut record before another segment counts as damage, and the log is
+// moved aside.
+func TestOpenSyncsWhatItRead(t *testing.T) {
+	for name, open := range map[string]func(fsys.FS, string, Options) (*Log, Recovery, error){"open": Open, "strict open": OpenStrict} {
+		t.Run(name, func(t *testing.T) {
+			for seed := uint64(0); seed < 50; seed++ {
+				fs := fsys.NewMem()
+				l, _ := mustOpen(t, fs, "/w", Options{})
+				var want []Record
+				for i := range 10 {
+					want = append(want, rec(i))
+					if _, err := l.Append(want[i]); err != nil {
+						t.Fatal(err)
+					}
+					if i == 4 {
+						if err := l.Sync(); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if err := l.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				l, _, err := open(fs, "/w", Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = append(want, rec(10))
+				if _, err := l.AppendSync(want[10]); err != nil {
+					t.Fatal(err)
+				}
+				fs.Crash(rand.New(rand.NewPCG(seed, 2)))
+				_, recov := mustOpen(t, fs, "/w", Options{})
+				if got := readAll(t, fs, "/w"); !equalRecords(got, want) || len(recov.Corrupted) != 0 {
+					t.Fatalf("seed %d: read %d of %d records, recovery %+v", seed, len(got), len(want), recov)
+				}
+			}
+		})
+	}
+}
+
 // Cutting the log at any byte leaves the complete records before the cut.
 func TestTruncateAnywhere(t *testing.T) {
 	fs := fsys.NewMem()
