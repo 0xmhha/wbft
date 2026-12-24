@@ -114,7 +114,8 @@ type ImportFailure struct {
 	Number types.Height
 	Hash   types.Hash
 	Path   HeadPath
-	// RecordedBad reports that the application recorded the block as bad.
+	// RecordedBad reports that the application holds a bad-block record of
+	// the block (Application.IsBadBlock), whatever the class of Err.
 	RecordedBad bool
 	Err         *ImportError
 }
