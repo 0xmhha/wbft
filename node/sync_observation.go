@@ -88,6 +88,32 @@ func (n *Node) armResyncStall(d time.Duration) {
 	})
 }
 
+// noteSyncEnd accounts for a synchronisation that ended with the
+// application at head. The stops by synchronisations that end without
+// success and without progress share one limit; success and progress renew
+// it. After the limit was used, success lets a synchronisation stop the core
+// again, and after the first success progress does too. The caller holds
+// syncMu.
+func (n *Node) noteSyncEnd(success bool, head *types.Header, maxStall time.Duration) {
+	progress := n.resyncSynced
+	if n.resyncPaused {
+		if progress = n.resyncAdvanced(head); !progress {
+			n.resyncSpent += n.clock.Mono() - n.resyncSince
+		}
+		n.endResyncPause()
+	}
+	n.resyncSynced = false
+	if success || progress {
+		n.resyncSpent = 0
+	}
+	if success || progress && n.firstSync {
+		n.resyncStallUsed = false
+	}
+	if n.resyncSpent >= maxStall {
+		n.resyncStallUsed = true
+	}
+}
+
 // endResyncPause clears a pause and its timer; the caller holds syncMu.
 func (n *Node) endResyncPause() {
 	n.resyncPaused = false
@@ -122,22 +148,27 @@ func (n *Node) handleSync() {
 // control boundary.
 //
 // With pause_on_resync, a synchronisation after the first one that reports
-// a gap of at least the minimum also stops the core, unless a stall already
-// started the core during that synchronisation. With limit_first_sync_stop a
-// stall also ends the stop before the first success, and no synchronisation
-// stops the core again until one succeeded.
+// a gap of at least the minimum also stops the core. With
+// limit_first_sync_stop a stall also ends the stop before the first success.
+// After a stall used the limit no synchronisation stops the core (see
+// noteSyncEnd).
 func (n *Node) applySync(s *app.SyncState, request uint64) {
 	pauseOn, limitFirst := n.coreImprovements.Has(consensus.PauseOnResync), n.coreImprovements.Has(consensus.LimitFirstSyncStop)
 	minGap, maxStall := n.resyncLimits()
+	var ended *types.Header // the head at the end, for the shared limit
+	if !s.Syncing && n.limitsSyncStops() {
+		// Read before syncMu is taken, as in handleResyncStall.
+		ended = n.d.App.Head()
+	}
 	n.syncMu.Lock()
 	first := n.firstSync
 	if !s.Syncing && s.Success {
 		n.firstSync = true
 	}
 	pause := pauseOn && s.Syncing && first && s.GapKnown && s.Gap >= minGap && !n.resyncStallUsed
-	stopFirst := s.Syncing && !first && !n.firstStallUsed
-	if !s.Syncing {
-		n.resyncStallUsed = false
+	stopFirst := s.Syncing && !first && !n.resyncStallUsed
+	if ended != nil {
+		n.noteSyncEnd(s.Success, ended, maxStall)
 	}
 	rec := &journal.SyncRec{Stage: "processed", Request: request, Operation: nextSyncSequence(&n.syncOperations),
 		Syncing: s.Syncing, Success: s.Success, FirstBefore: first, FirstAfter: n.firstSync, Action: "none"}
@@ -167,7 +198,7 @@ func (n *Node) applySync(s *app.SyncState, request uint64) {
 		}
 		head := n.d.App.Head()
 		n.syncMu.Lock()
-		n.beginResyncPause(head.Number, maxStall)
+		n.beginResyncPause(head.Number, maxStall-n.resyncSpent)
 		n.syncMu.Unlock()
 	case stopFirst && n.r.Running():
 		before("stop")
@@ -182,25 +213,11 @@ func (n *Node) applySync(s *app.SyncState, request uint64) {
 		if limitFirst {
 			head := n.d.App.Head()
 			n.syncMu.Lock()
-			n.beginResyncPause(head.Number, maxStall-n.firstStallSpent)
+			n.beginResyncPause(head.Number, maxStall-n.resyncSpent)
 			n.syncMu.Unlock()
 		}
 	case !s.Syncing && !n.r.Running():
-		head := n.d.App.Head()
 		before("start")
-		n.syncMu.Lock()
-		if n.resyncPaused && !first {
-			// The stops before the first success share one limit: a
-			// synchronisation that ends without success and without
-			// progress leaves the rest of it to the next one.
-			if n.resyncAdvanced(head) {
-				n.firstStallSpent = 0
-			} else {
-				n.firstStallSpent += n.clock.Mono() - n.resyncSince
-			}
-		}
-		n.endResyncPause()
-		n.syncMu.Unlock()
 		if err := n.startAtHead(); err != nil {
 			rec.Failed = true
 			n.log.Warn("start the core after synchronisation", "err", err)
@@ -264,10 +281,9 @@ func (n *Node) startAtHead() error {
 // handleResyncStall checks a pause of pause_on_resync, or a stop that
 // limit_first_sync_stop limits, when its stall timer fires: progress of the
 // synchronisation since the pause or the last check re-arms the timer;
-// without it the core starts. After a pause the synchronisation does not
-// stop it again; before the first success no synchronisation does. The
-// peer's claimed gap is not verified, so the stall limit bounds a pause that
-// a false claim caused.
+// without it the core starts, and no synchronisation stops it until the
+// limit is renewed (see noteSyncEnd). The peer's claimed gap is not verified,
+// so the stall limit bounds a pause that a false claim caused.
 func (n *Node) handleResyncStall() {
 	minGap, maxStall := n.resyncLimits()
 	// Read before syncMu is taken: the application can report a head
@@ -278,20 +294,16 @@ func (n *Node) handleResyncStall() {
 		n.syncMu.Unlock()
 		return
 	}
-	used := &n.firstStallUsed
-	if n.firstSync {
-		used = &n.resyncStallUsed
-	}
 	// A pause whose limit was used is one whose start was refused: the start
 	// is due, whatever the head did since.
-	if !*used && n.resyncAdvanced(head) {
-		n.firstStallSpent = 0
+	if !n.resyncStallUsed && n.resyncAdvanced(head) {
+		n.resyncSpent = 0
 		n.beginResyncPause(head.Number, maxStall)
 		n.syncMu.Unlock()
 		return
 	}
 	n.endResyncPause()
-	*used = true
+	n.resyncStallUsed = true
 	if !n.firstSync {
 		minGap = 0 // the gap plays no part in this stop
 	}
