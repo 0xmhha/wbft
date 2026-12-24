@@ -212,3 +212,21 @@ func TestRewindIsNoSyncProgress(t *testing.T) {
 		t.Errorf("the pause took %s after a rewind, the limit is %s", stopped, limit)
 	}
 }
+
+// A node that stops during a pause stops the stall timer too: no timer of a
+// closed node is left running.
+func TestCloseStopsTheStallTimer(t *testing.T) {
+	s := startResyncSteps(t)
+	if !s.begin() {
+		t.Fatal("no pause")
+	}
+	timer := s.n.resyncStall.(*preparedLifecycleTimer)
+	if err := s.n.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	s.clock.mu.Lock()
+	defer s.clock.mu.Unlock()
+	if !timer.stopped {
+		t.Error("the stall timer runs on after the node stopped")
+	}
+}
