@@ -242,7 +242,7 @@ func OpenOS(dir string, opt Options) (*Log, Recovery, error) {
 // segment with a damaged frame (or an incomplete one before the last
 // segment) is renamed with the suffix ".corrupted", together with every
 // later segment, so that a reader never continues past damage. Writing
-// starts in a new segment.
+// starts in a new segment, after the last one is synced.
 func Open(fs fsys.FS, dir string, opt Options) (*Log, Recovery, error) {
 	if opt.SegmentBytes <= 0 {
 		opt.SegmentBytes = DefaultSegmentBytes
@@ -285,20 +285,9 @@ func Open(fs fsys.FS, dir string, opt Options) (*Log, Recovery, error) {
 				return nil, rec, err
 			}
 			rec.Corrupted = append(rec.Corrupted, s.Name)
-		case res.torn:
-			f, err := fs.OpenFile(p, os.O_RDWR, 0o600)
-			if err != nil {
-				return nil, rec, err
-			}
+		case last:
 			rec.TornBytes = int64(len(b)) - res.good
-			err = f.Truncate(res.good)
-			if err == nil {
-				err = f.Sync()
-			}
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-			if err != nil {
+			if err := syncSegment(fs, p, res.good, res.torn); err != nil {
 				return nil, rec, err
 			}
 		}
@@ -313,6 +302,27 @@ func Open(fs fsys.FS, dir string, opt Options) (*Log, Recovery, error) {
 		return nil, rec, err
 	}
 	return l, rec, nil
+}
+
+// syncSegment syncs a segment that another process wrote, cut to size bytes
+// when cut is set. That process may have ended before it synced the last
+// records. Without the sync, a power loss could cut them after a new segment
+// follows, and the cut would count as damage.
+func syncSegment(fs fsys.FS, path string, size int64, cut bool) error {
+	f, err := fs.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if cut {
+		err = f.Truncate(size)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // startSegment creates segment i, makes its name durable and writes the

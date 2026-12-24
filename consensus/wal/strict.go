@@ -105,8 +105,8 @@ func (s *Snapshot) Records() ([]Record, []Position) {
 	return records, slices.Clone(s.positions)
 }
 
-// Open rechecks the complete prefix before the first write, then starts a
-// new exclusive segment. It never repairs, renames or truncates old files.
+// Open rechecks the complete prefix before the first write, syncs the last
+// segment and starts a new exclusive one. It never repairs, renames or truncates old files.
 // A zero Snapshot cannot authorize an open.
 func (s *Snapshot) Open(opt Options) (*Log, Recovery, error) {
 	var rec Recovery
@@ -128,6 +128,11 @@ func (s *Snapshot) Open(opt Options) (*Log, Recovery, error) {
 	}
 	if err := s.fs.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, rec, err
+	}
+	if s.segments > 0 {
+		if err := syncSegment(s.fs, filepath.Join(s.dir, segmentName(s.next-1)), 0, false); err != nil {
+			return nil, rec, err
+		}
 	}
 	rec.Segments, rec.Records = s.segments, len(s.records)
 	l := &Log{fs: s.fs, dir: s.dir, opt: opt, seg: s.next, strict: true}
