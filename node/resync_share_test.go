@@ -1,0 +1,140 @@
+package node
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/0xmhha/wbft/app"
+	"github.com/0xmhha/wbft/internal/fsys"
+)
+
+// resyncSteps drives a validator with pause_on_resync by hand after its
+// first synchronisation: the test clock moves only with advance, and the
+// test handles the states and the signals of the stall timer itself.
+type resyncSteps struct {
+	t     *testing.T
+	n     *Node
+	a     *testApp
+	clock *preparedLifecycleClock
+}
+
+func startResyncSteps(t *testing.T) *resyncSteps {
+	t.Helper()
+	key := testKey(0)
+	cj, g := testGenesis(t, key)
+	a, clock := newTestApp(cj, g), &preparedLifecycleClock{}
+	n, err := New(Config{DataDir: "/data", Improvements: []string{"pause_on_resync"}},
+		Deps{App: a, Authority: a, fs: fsys.NewMem(), key: key, clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cons = n.Consensus()
+	n.syncWake, n.resyncWake = nil, nil // the test calls the handlers
+	if err := n.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(t, n) })
+	s := &resyncSteps{t: t, n: n, a: a, clock: clock}
+	s.end(true)
+	return s
+}
+
+// begin reports a synchronisation with a large gap and returns whether it
+// paused the core.
+func (s *resyncSteps) begin() bool {
+	s.a.cons.OnSyncState(app.SyncState{Syncing: true, Gap: 64, GapKnown: true})
+	s.n.handleSync()
+	return !s.n.Runner().Running()
+}
+
+func (s *resyncSteps) end(success bool) {
+	s.t.Helper()
+	s.a.cons.OnSyncState(app.SyncState{Success: success})
+	s.n.handleSync()
+	if !s.n.Runner().Running() {
+		s.t.Fatal("the core does not run after a synchronisation")
+	}
+}
+
+// run lets the synchronisation go on for d and returns how long the core
+// was stopped in that time.
+func (s *resyncSteps) run(d time.Duration) (stopped time.Duration) {
+	const step = defaultResyncPauseMaxStall / 10
+	for ; d > 0; d -= step {
+		if !s.n.Runner().Running() {
+			stopped += step
+		}
+		s.clock.advance(step)
+		s.n.syncMu.Lock()
+		timer, _ := s.n.resyncStall.(*preparedLifecycleTimer)
+		s.n.syncMu.Unlock()
+		if timer == nil {
+			continue
+		}
+		s.clock.mu.Lock()
+		fired := timer.stopped
+		s.clock.mu.Unlock()
+		if fired {
+			s.n.handleResyncStall()
+		}
+	}
+	return stopped
+}
+
+// stored stores a block as the synchronisation does.
+func (s *resyncSteps) stored() {
+	s.a.cons.OnNewHead(app.NewHead{Header: addHead(s.t, s.a), Path: app.Synced})
+}
+
+// Synchronisations that end without success and without a stored block
+// share the limit of a pause: one after the other cannot keep the core
+// stopped for longer. After the limit none pauses the core, until one
+// succeeded or stored a block.
+func TestResyncPauseLimitIsShared(t *testing.T) {
+	const limit = defaultResyncPauseMaxStall
+	for _, renew := range []string{"success", "stored block"} {
+		t.Run(renew, func(t *testing.T) {
+			s := startResyncSteps(t)
+			var stopped time.Duration
+			for range 10 {
+				s.begin()
+				stopped += s.run(limit * 2 / 5)
+				s.end(false)
+			}
+			if stopped != limit {
+				t.Fatalf("ten synchronisations without result stopped the core for %s, the limit is %s", stopped, limit)
+			}
+			if renew == "stored block" {
+				if s.begin() {
+					t.Fatal("paused after the limit")
+				}
+				s.stored()
+			}
+			s.end(renew == "success")
+			if !s.begin() {
+				t.Fatalf("no pause after a %s", renew)
+			}
+			if stopped = s.run(2 * limit); stopped != limit {
+				t.Fatalf("the pause after a %s took %s, the limit is %s", renew, stopped, limit)
+			}
+		})
+	}
+}
+
+// A synchronisation that stored a block and then ended without success
+// leaves the whole limit to the next one.
+func TestResyncPauseLimitIsRenewedByProgress(t *testing.T) {
+	const limit = defaultResyncPauseMaxStall
+	s := startResyncSteps(t)
+	for range 5 {
+		if !s.begin() {
+			t.Fatal("no pause")
+		}
+		if stopped := s.run(limit * 4 / 5); stopped != limit*4/5 {
+			t.Fatalf("the pause ended after %s, the limit is %s", stopped, limit)
+		}
+		s.stored()
+		s.end(false)
+	}
+}

@@ -1142,10 +1142,12 @@ blocks the synchronisation's peer claimed to be ahead) of at least
 `node.Config.ResyncPauseMinGap` blocks (default 32). The core starts again
 when the synchronisation ends, or when the synchronisation has not advanced the
 head for `ResyncPauseMaxStall` (default 30 s); the claimed gap is not verified,
-so the stall limit bounds a pause that a false claim causes, and that
-synchronisation does not stop the core again. Blocks that arrive by propagation
-during the pause do not extend it. An application that does not
-report a gap is never paused.
+so the stall limit bounds a pause that a false claim causes. Synchronisations
+that end without success and without a stored block share the limit, so one
+after the other cannot hold the core for longer. After the limit was used, no
+synchronisation stops the core until one succeeded or ended after it stored a
+block. Blocks that arrive by propagation during the pause do not extend it. An
+application that does not report a gap is never paused.
 
 With the setting the node declares `Core.SyncTrace = 2`. Its sync records add
 the reported gap and, for its own controls, the reason (`resync_gap` for a
