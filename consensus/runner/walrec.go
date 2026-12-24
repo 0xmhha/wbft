@@ -326,7 +326,8 @@ const (
 	// request (the application rolled back); start at head + 1 and warn.
 	StartAfterRollback
 	// Refuse: the log or the sign state is more than one height ahead of
-	// the application.
+	// the application. Such a node must not sign; one without a signer can
+	// start and fetch the missing blocks.
 	Refuse
 )
 
