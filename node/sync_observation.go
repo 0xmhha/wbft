@@ -128,20 +128,38 @@ func (n *Node) endResyncPause() {
 // multiple wakes can handle the same request. The latest success that a later
 // state superseded is handled first, because it changes how that state and
 // every later one are handled: after the first success a synchronisation no
-// longer stops the core.
+// longer stops the core. So is an end whose start was refused (keepSyncEnd).
 func (n *Node) handleSync() {
 	n.syncMu.Lock()
 	latest, request := n.syncLatest, n.syncRequest
-	success, successRequest := n.syncSuccess, n.syncSuccessRequest
-	n.syncSuccess = nil
+	earlier, earlierRequest := n.syncEarlier, n.syncEarlierRequest
+	n.syncEarlier = nil
 	n.syncMu.Unlock()
 	if latest == nil {
 		return
 	}
-	if success != nil && success != latest {
-		n.applySync(success, successRequest)
+	if earlier != nil && earlier != latest {
+		n.applySync(earlier, earlierRequest)
 	}
 	n.applySync(latest, request)
+}
+
+// keepSyncEnd has the end of a synchronisation handled again whose start was
+// refused at every attempt: nothing else starts the core until the next end.
+// A synchronisation that begins in the meantime must not hide the end: after
+// the first success it leaves the core as it is, and with a limit of its
+// stop the limit counts from the stop. Without a limit, one before the first
+// success stops the core anyway, so an end without success is not kept then.
+func (n *Node) keepSyncEnd(s *app.SyncState, request uint64) {
+	n.syncMu.Lock()
+	if n.syncEarlier == nil && (s.Success || n.limitsSyncStops()) {
+		n.syncEarlier, n.syncEarlierRequest = s, request
+	}
+	n.syncMu.Unlock()
+	select {
+	case n.syncWake <- struct{}{}:
+	default:
+	}
 }
 
 // applySync stops or starts the core for one sync state and records it. Only
@@ -223,12 +241,7 @@ func (n *Node) applySync(s *app.SyncState, request uint64) {
 			rec.Failed = true
 			n.log.Warn("start the core after synchronisation", "err", err)
 			if errors.Is(err, runner.ErrStartPoint) {
-				// Nothing else starts the core until the next
-				// synchronisation: handle the latest state again.
-				select {
-				case n.syncWake <- struct{}{}:
-				default:
-				}
+				n.keepSyncEnd(s, request)
 			}
 		}
 	}
