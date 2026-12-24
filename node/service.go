@@ -228,7 +228,7 @@ func (s *service) OnSyncState(st app.SyncState) {
 	request := nextSyncSequence(&s.n.syncRequests)
 	s.n.syncRequest = request
 	if !st.Syncing && st.Success {
-		s.n.syncSuccess, s.n.syncSuccessRequest = &st, request
+		s.n.syncEarlier, s.n.syncEarlierRequest = &st, request
 	}
 	s.n.syncMu.Unlock()
 	rec := &journal.SyncRec{Stage: "requested", Request: request, Syncing: st.Syncing, Success: st.Success, SequenceExhausted: request == 0}

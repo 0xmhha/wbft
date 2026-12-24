@@ -120,10 +120,11 @@ type Node struct {
 	syncRequests   uint64
 	syncOperations uint64
 	syncWake       chan struct{}
-	// The latest unhandled success, kept when a later state supersedes it
-	// in syncLatest, and its identity.
-	syncSuccess        *app.SyncState
-	syncSuccessRequest uint64
+	// The state to handle before syncLatest, and its identity: the latest
+	// unhandled success, kept when a later state supersedes it, or an end
+	// whose start was refused (keepSyncEnd).
+	syncEarlier        *app.SyncState
+	syncEarlierRequest uint64
 	firstSync          bool // a synchronisation completed in this process
 	// The state of the improvements pause_on_resync and
 	// limit_first_sync_stop, under syncMu: the core is stopped for a
