@@ -1270,6 +1270,13 @@ application again. In both cases the validator goes on with the lock and the
 votes that the log holds, and the sign state refuses a different vote for the
 same view.
 
+For this the log keeps the current height and the one before it, however often
+the core or the process started within them. When a height ends, the node
+removes the segments before the one in which a replay of that height starts.
+What stays is the records written since then and, in the oldest segment, less
+than one segment size (64 MiB) of older ones. A start of the core adds one
+record to it, a start of the process one more segment file.
+
 Some nodes cannot follow these steps:
 
 - `RoundChangeRetry`, `defer_validator_start` and the chain rule

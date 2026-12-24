@@ -61,9 +61,10 @@ type Options struct {
 	// SegmentBytes starts a new segment once the current one would grow
 	// beyond it. Zero means DefaultSegmentBytes.
 	SegmentBytes int64
-	// KeepHeights is the number of heights whose segments the owner keeps;
-	// the log only stores it for its owner (default 2). The message journal
-	// has retention rules of its own and leaves it at zero.
+	// KeepHeights is the number of heights whose segments the owner keeps,
+	// the current one included; the log only stores it for its owner
+	// (default 2). The message journal has retention rules of its own and
+	// leaves it at zero.
 	KeepHeights int
 	// Header returns the records written at the start of every new segment
 	// before any other record, so that a segment can be read on its own.

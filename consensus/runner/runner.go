@@ -320,7 +320,7 @@ type Runner struct {
 	lastOwn                  map[ownKey][]byte
 	buildDone                chan struct{}
 	buildSeq                 types.Height
-	boundary                 []wal.Position // positions of the last end-of-height records
+	heights                  []heightStart // where the replays of the last heights start
 	floorSkip                map[string]bool
 	lastGen                  [5]uint64
 	// validatorWrite is installed only by the selected functional profile.
