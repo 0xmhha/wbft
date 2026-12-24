@@ -26,8 +26,9 @@ type Application interface {
 	// Info reports the application's version, chain and head (context S).
 	Info(ctx context.Context) (InfoResponse, error)
 
-	// IsBadBlock reports whether the block is recorded as bad (context C;
-	// never blocks). The record keeps the ten highest bad blocks.
+	// IsBadBlock reports whether the block is recorded as bad (context C,
+	// and context K after a failed FinalizeBlock; never blocks). The record
+	// keeps the ten highest bad blocks.
 	//
 	// Spec: WBFT-APP-004
 	IsBadBlock(hash types.Hash) bool

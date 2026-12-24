@@ -266,10 +266,12 @@ func (d *appDriver) finalize(req app.FinalizeRequest) error {
 		d.diagnostic.finishApplication(source, response, err)
 	}
 	if ie := (*app.ImportError)(nil); d.failed != nil && errors.As(err, &ie) {
-		// An invalid block is recorded as bad by the application
-		// (WBFT-APP-090); another import failure is not.
-		d.failed(app.ImportFailure{Number: b.Header.Number, Hash: codec.BlockHash(b.Header), Path: app.SealedLocally,
-			RecordedBad: errors.Is(err, app.ErrInvalidBlock), Err: ie})
+		// The application's record tells whether the block is bad, not the
+		// class of the error: a temporary failure can leave a record, and
+		// an invalid block can have none.
+		hash := codec.BlockHash(b.Header)
+		d.failed(app.ImportFailure{Number: b.Header.Number, Hash: hash, Path: app.SealedLocally,
+			RecordedBad: d.a.IsBadBlock(hash), Err: ie})
 	}
 	return err
 }
