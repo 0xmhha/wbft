@@ -1180,6 +1180,10 @@ func (n *Node) close(stopReason string) error {
 		errs = append(errs, r.Close())
 	}
 	n.wg.Wait()
+	// The sync loop has ended, so nothing arms the stall timer again.
+	n.syncMu.Lock()
+	n.endResyncPause()
+	n.syncMu.Unlock()
 	if n.pool != nil {
 		n.pool.Stop()
 	}
