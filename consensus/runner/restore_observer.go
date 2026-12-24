@@ -58,6 +58,18 @@ func (r *Runner) observeRestorePlan(p *replayPlan, err error) {
 	for _, in := range p.steps {
 		s.Inputs = append(s.Inputs, uint64(in.index)+1)
 	}
+	if p.untilEnd < len(p.steps) {
+		r.noteRunsRestored()
+	}
+}
+
+// noteRunsRestored marks a replay that a reader of the first record version
+// cannot follow: it went past an end of the height or dropped the cut last
+// step of a run before the last one.
+func (r *Runner) noteRunsRestored() {
+	if s := r.restoreSource; s != nil {
+		s.Version = journal.RestoreRunsSourceVersion
+	}
 }
 func (r *Runner) runReplayObserved(p *replayPlan) (*consensus.State, []*journal.StepRec, replayResult) {
 	core, recs, res := r.runReplay(p)

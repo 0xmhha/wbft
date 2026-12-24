@@ -37,7 +37,7 @@ func TestRestoreRecordStrictSeparateVersion(t *testing.T) {
 			case "format":
 				w.Format++
 			case "version":
-				w.Source.Version++
+				w.Source.Version = RestoreRunsSourceVersion + 1
 			case "owner":
 				w.Source.EngineRun = 0
 			case "namespace":

@@ -75,9 +75,17 @@ func (s *simulation) deliverAfter(a, b types.Address, f func()) bool {
 	return true
 }
 
+// losesBlock reports whether the probe loses a block on its way.
+func (s *simulation) losesBlock(from, dst *node, b *types.Block) bool {
+	return s.probe.lostBlock != nil && s.probe.lostBlock(from, dst, b)
+}
+
 // Send implements transport.Transport.
 func (t *adapter) Send(peers []types.Address, code uint64, payload []byte) []transport.SendResult {
 	s := t.n.s
+	if f := s.probe.sent; f != nil {
+		f(t.n, code, payload)
+	}
 	res := make([]transport.SendResult, len(peers))
 	for i, p := range peers {
 		dst := s.byAddr[p]
@@ -112,6 +120,9 @@ func (t *adapter) sendOne(dst *node, code uint64, payload []byte) {
 	}
 	s.deliverAfter(from, dst.v.address, func() {
 		if !dst.alive || dst.inc != dinc || dst.r == nil {
+			return
+		}
+		if f := s.probe.lostMessage; f != nil && f(dst, code, payload) {
 			return
 		}
 		s.selectDelivery(dst, from, code, payload, sent, peerRun)
@@ -225,7 +236,7 @@ func (t *adapter) announce(b *types.Block) {
 		o := o
 		inc := o.inc
 		s.deliverAfter(t.n.v.address, o.v.address, func() {
-			if o.alive && o.inc == inc {
+			if o.alive && o.inc == inc && !s.losesBlock(t.n, o, b) {
 				_ = o.app.importBlock(b, "imported")
 			}
 		})
@@ -255,6 +266,9 @@ func (s *simulation) syncTick() {
 					return
 				}
 				for _, b := range blocks {
+					if s.losesBlock(p, n, b) {
+						return
+					}
 					if err := n.app.importBlock(b, "synced"); err != nil {
 						return
 					}

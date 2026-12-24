@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/0xmhha/wbft/chain/validator"
 	"github.com/0xmhha/wbft/codec"
@@ -85,15 +86,10 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 	var replayTimers [5]*consensus.ArmTimer
 	var replayBuild *consensus.RequestBuild
 	if plan != nil && len(plan.steps) > 0 {
-		core, recs, res := r.runReplayObserved(plan)
-		if res.err != nil && res.lastPartial && r.cfg.Core.RoundChangeRetry == nil && r.nextHeight == nil && !r.cfg.Core.Improvements.Has(consensus.BindPriorHead) {
-			// The last step was cut short by the crash: replay without it.
-			plan.steps = plan.steps[:len(plan.steps)-1]
-			core, recs, res = r.runReplayObserved(plan)
-		}
+		core, recs, res := r.replayRuns(plan)
 		r.replay.Records = res.fed
 		if res.err != nil {
-			if r.cfg.Core.RoundChangeRetry != nil || r.nextHeight != nil || r.cfg.Core.Improvements.Has(consensus.BindPriorHead) {
+			if r.refusesFailedReplay() {
 				return res.err
 			}
 			r.replay.Stopped = res.err.Error()
@@ -284,14 +280,23 @@ type replayPlan struct {
 	priorSource *consensus.PriorHeadSource
 	gens        []uint64
 	steps       []walStep
+	// untilEnd is the number of steps before the first end of the height.
+	// More steps follow it when the application lost the block of the
+	// height and the core started at the height again.
+	untilEnd int
 }
 
 // planReplay finds the last boundary of height from (an end-of-height
 // record of from - 1, or a run start at from whose core did not continue a
 // replay) and collects the input records after it that belong to height
-// from. Run starts that continued a replay are skipped; the plan ends at
-// the next end-of-height record, at a run start that did not continue a
-// replay, or at a new head of height from or above.
+// from.
+//
+// A run start of the height that continued a replay joins two runs of one
+// core: the plan goes on behind it. At an end of the height (an
+// end-of-height record, or a new head of height from or above) the plan
+// leaves the height, and goes on only at a later run start that continued
+// it from the same start. A run start of another height ends it too, but does
+// not show that the step before it is complete.
 func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 	recs, positions, err := r.readReplayWAL()
 	if err != nil {
@@ -350,7 +355,28 @@ func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 	if r.cfg.Core.Improvements.Has(consensus.BindPriorHead) && b.PriorSource == nil {
 		return nil, errPriorHeadWAL
 	}
-	plan := &replayPlan{boundary: start, pos: positions[start], head: b.Head, vs: b.Validators, priorSource: b.PriorSource, gens: b.timerGenerations()}
+	plan := &replayPlan{boundary: start, pos: positions[start], head: b.Head, vs: b.Validators, priorSource: b.PriorSource, gens: b.timerGenerations(), untilEnd: -1, pending: pending}
+	if err := plan.collect(recs[start+1:], start+1, from, b); err != nil {
+		if plan.untilEnd < 0 {
+			return nil, err
+		}
+		r.log.Warn("wal record behind the end of the height cannot be read; replaying the records before the end", "height", from, "steps", plan.untilEnd, "err", err)
+		plan.steps = plan.steps[:plan.untilEnd]
+	}
+	if n := len(plan.steps); n > 0 {
+		plan.steps[n-1].end = runLast
+		if plan.untilEnd < n {
+			plan.steps[n-1].end = runJoined
+		}
+	}
+	return plan, nil
+}
+
+// collect adds the steps of the height that starts at the boundary b. index
+// is the place of the first of recs in the log.
+func (plan *replayPlan) collect(recs []wal.Record, index int, from types.Height, b boundaryRec) error {
+	left := false   // behind an end of the height
+	mayCut := false // left at a run start: a crash may have cut the last step
 	var cur *walStep
 	flush := func() {
 		if cur != nil {
@@ -358,27 +384,48 @@ func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 			cur = nil
 		}
 	}
-loop:
-	for i := start + 1; i < len(recs); i++ {
-		rec := recs[i]
+	leave := func(atRunStart bool) {
+		flush()
+		if !left {
+			mayCut = atRunStart
+		}
+		left = true
+		if plan.untilEnd < 0 {
+			plan.untilEnd = len(plan.steps)
+		}
+	}
+	for i, rec := range recs {
 		if rec.Format != walFormat && rec.Format != nextHeightFormat && rec.Format != priorHeadFormat && rec.Format != roundChangeRetryFormat {
+			continue
+		}
+		if left && rec.Kind != walRunStart {
 			continue
 		}
 		switch rec.Kind {
 		case walRunStart:
 			x, _, err := decodeRunnerBoundary(rec)
 			if err != nil || !x.Replayed || x.From.Cmp(from) != 0 {
-				break loop
+				leave(true)
+				continue
 			}
+			same := sameStart(x, b)
+			if left && (!same || len(plan.steps) == 0) {
+				return nil
+			}
+			flush()
+			if n := len(plan.steps); n > 0 && same && (!left || mayCut) {
+				plan.steps[n-1].end = runJoined
+			}
+			left = false
 		case walEndHeight:
-			break loop
+			leave(false)
 		case walDeferredAdmit, walDeferredDrop, walDeferredInput:
 			if rec.Format != nextHeightFormat {
-				return nil, errors.New("runner: deferred record has the wrong format")
+				return errors.New("runner: deferred record has the wrong format")
 			}
 			var d deferredRecord
 			if err := rlp.DecodeStrict(rec.Body, &d); err != nil {
-				return nil, err
+				return err
 			}
 			if rec.Kind != walDeferredInput {
 				continue
@@ -386,24 +433,25 @@ loop:
 			flush()
 			in, err := deferredInput(d)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			cur = &walStep{kind: in.Kind, body: in.Body, index: i, deferred: &d}
+			cur = &walStep{kind: in.Kind, body: in.Body, index: index + i, deferred: &d}
 		case walInput:
 			flush()
 			var in inputRec
 			if err := rlp.DecodeStrict(rec.Body, &in); err != nil {
-				return nil, fmt.Errorf("wal input record: %w", err)
+				return fmt.Errorf("wal input record: %w", err)
 			}
 			if in.Kind == inputlog.KindNewHead {
 				nh, err := inputlog.Decode(in.Kind, in.Body, nil)
 				if err == nil {
 					if h := nh.(consensus.NewHead).Header; h != nil && h.Number.Cmp(from) >= 0 {
-						break loop
+						leave(false)
+						continue
 					}
 				}
 			}
-			cur = &walStep{kind: in.Kind, body: in.Body, index: i}
+			cur = &walStep{kind: in.Kind, body: in.Body, index: index + i}
 		case walEnv:
 			if cur != nil {
 				cur.env = append(cur.env, rec.Body)
@@ -412,28 +460,107 @@ loop:
 			if cur != nil {
 				var o ownRec
 				if err := rlp.DecodeStrict(rec.Body, &o); err != nil {
-					return nil, fmt.Errorf("wal own message record: %w", err)
+					return fmt.Errorf("wal own message record: %w", err)
 				}
 				cur.own = append(cur.own, o)
 			}
 		}
 	}
 	flush()
-	plan.pending = pending
-	return plan, nil
+	if plan.untilEnd < 0 {
+		plan.untilEnd = len(plan.steps)
+	}
+	return nil
+}
+
+// sameStart reports whether two boundaries start the same height from the
+// same head, validator set and prior source.
+func sameStart(a, b boundaryRec) bool {
+	return a.From.Cmp(b.From) == 0 && codec.BlockHash(a.Head) == codec.BlockHash(b.Head) &&
+		sameSet(a.Validators, b.Validators) && samePriorSource(a.PriorSource, b.PriorSource)
+}
+
+func sameSet(a, b *validator.Set) bool {
+	return (a == nil) == (b == nil) && consensus.ValsetDigest(a) == consensus.ValsetDigest(b)
+}
+
+func samePriorSource(a, b *consensus.PriorHeadSource) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.MatchesLookup(b.Number, b.Parent) && a.Hash == b.Hash && a.Round.Cmp(b.Round) == 0 && sameSet(a.Validators, b.Validators)
 }
 
 // replayResult is the outcome of feeding a plan.
 type replayResult struct {
 	fed         int
 	err         error
-	lastPartial bool // the error is at the last step and may be a torn step
+	lastPartial bool // the error is at the last step of a run, which a crash cut short
 	lastGen     [5]uint64
 	lastOwn     map[ownKey][]byte
 	timers      [5]*consensus.ArmTimer
 	// build is the last build request, the one of the round start that
 	// entered the current view.
 	build *consensus.RequestBuild
+}
+
+// refusesFailedReplay reports a profile whose start fails when the replay
+// does, instead of starting a new core.
+func (r *Runner) refusesFailedReplay() bool {
+	return r.cfg.Core.RoundChangeRetry != nil || r.nextHeight != nil || r.cfg.Core.Improvements.Has(consensus.BindPriorHead)
+}
+
+// replayRuns replays the runs of a plan.
+//
+// The crash that ended a run may have cut its last step short. The run after
+// it continued without that step, so the replay drops it and starts over,
+// once for every run. When this fails and the plan has more than one run,
+// the steps before the first end of the height are replayed as if they were
+// one run. This is what a version that knew only one run did, and what the
+// later starts of such a version continued from.
+//
+// So the number of tries is at most the number of runs + 1, and two more for
+// the shorter plan.
+func (r *Runner) replayRuns(plan *replayPlan) (*consensus.State, []*journal.StepRec, replayResult) {
+	tries, dropped := 0, 0
+	several := plan.untilEnd < len(plan.steps)
+	replay := func(steps []walStep) (*consensus.State, []*journal.StepRec, replayResult) {
+		for {
+			p := *plan
+			p.steps = steps
+			tries++
+			core, recs, res := r.runReplayObserved(&p)
+			if res.err == nil || !res.lastPartial || r.refusesFailedReplay() {
+				return core, recs, res
+			}
+			// The last step was cut short by the crash: replay without it.
+			cut := res.fed - 1
+			if cut != len(steps)-1 {
+				several = true
+				r.noteRunsRestored()
+			}
+			dropped++
+			steps = slices.Delete(slices.Clone(steps), cut, cut+1)
+		}
+	}
+	core, recs, res := replay(plan.steps)
+	if !several {
+		return core, recs, res
+	}
+	f := []any{"height", plan.head.Number.AddUint64(1), "steps", len(plan.steps), "steps_until_end", plan.untilEnd, "dropped", dropped}
+	log := r.log.Info
+	if res.err != nil {
+		log = r.log.Warn
+		f = append(f, "err", res.err)
+		steps := slices.Clone(plan.steps[:plan.untilEnd])
+		for i := range steps {
+			steps[i].end = runGoesOn
+		}
+		steps[len(steps)-1].end = runLast
+		core, recs, res = replay(steps)
+	}
+	log("wal replay of several runs of one height", append(f, "tries", tries, "replayed_steps", res.fed, "complete", res.err == nil)...)
+	return core, recs, res
 }
 
 // runReplay feeds a plan to a new core: a Start from the boundary, then
@@ -508,7 +635,7 @@ func (r *Runner) runReplay(plan *replayPlan) (*consensus.State, []*journal.StepR
 		res.fed++
 		if env.err != nil {
 			res.err = fmt.Errorf("step %d (%s): %w", i, s.kind, env.err)
-			res.lastPartial = i == len(plan.steps)-1
+			res.lastPartial = s.cut(env.err)
 			return core, recs, res
 		}
 		if len(env.answers) > 0 {
@@ -517,7 +644,7 @@ func (r *Runner) runReplay(plan *replayPlan) (*consensus.State, []*journal.StepR
 		}
 		if err := compareOwn(outs, s.own, res.lastOwn); err != nil {
 			res.err = fmt.Errorf("step %d (%s): %w", i, s.kind, err)
-			res.lastPartial = i == len(plan.steps)-1
+			res.lastPartial = s.cut(err)
 			return core, recs, res
 		}
 		track(outs)
@@ -536,6 +663,28 @@ func (r *Runner) runReplay(plan *replayPlan) (*consensus.State, []*journal.StepR
 	return core, recs, res
 }
 
+// cut reports whether err, the failed replay of the step, means that a crash
+// cut the records of the step short. The own message is the last record of a
+// step, and a step has at most one: with it the step is complete.
+func (s walStep) cut(err error) bool {
+	var own ownShortError
+	switch s.end {
+	case runLast:
+		return true
+	case runJoined:
+		return len(s.own) == 0 && (errors.Is(err, errReplayShort) || errors.As(err, &own))
+	}
+	return false
+}
+
+// ownShortError reports a replayed step that sent an own message which the
+// log does not hold.
+type ownShortError struct{ code codec.Code }
+
+func (e ownShortError) Error() string {
+	return fmt.Sprintf("replay sent an own message (code %d) the log does not hold", e.code)
+}
+
 // compareOwn checks the Broadcast outputs of a replayed step against the
 // own-message records of the step: the same code and signing payload (the
 // seal included), or the same view for a refused one.
@@ -551,7 +700,7 @@ func compareOwnWithDomain(outs []consensus.Output, own []ownRec, last map[ownKey
 			continue
 		}
 		if i >= len(own) {
-			return fmt.Errorf("replay sent an own message (code %d) the log does not hold", b.Msg.Code)
+			return ownShortError{b.Msg.Code}
 		}
 		rec := own[i]
 		i++

@@ -10,7 +10,17 @@ import (
 	"github.com/0xmhha/wbft/types"
 )
 
-const RestoreSourceVersion uint64 = 1
+const (
+	// RestoreSourceVersion is the version of a restore whose replay ended at
+	// the first end of the height and dropped at most the last step.
+	RestoreSourceVersion uint64 = 1
+	// RestoreRunsSourceVersion is the version of a restore that replayed
+	// several runs of the core at one height in another way: past an end of
+	// the height, or without the cut last step of an earlier run. The fields
+	// are the same. Attempts holds every try, and an attempt fails with
+	// LastPartial when the last step of any run may be cut.
+	RestoreRunsSourceVersion uint64 = 2
+)
 
 // WALReadRef identifies an original observed read, not a previous WAL writer.
 type WALReadRef struct {
@@ -58,7 +68,13 @@ type restoreRLP struct {
 }
 
 func validRestoreRec(r *RestoreRec) bool {
-	if r.Version != RestoreSourceVersion || r.EngineRun == 0 || r.Mono > math.MaxInt64 || !canonicalContextNumber(r.From) || r.PlanFailed > 1 || r.Installed > 1 || r.Replayed > 1 || len(r.Attempts) > 2 {
+	attempts := 2
+	if r.Version == RestoreRunsSourceVersion {
+		// Every try but the last of the longer plan drops one input; the
+		// shorter plan has two.
+		attempts = len(r.Inputs) + 3
+	}
+	if r.Version != RestoreSourceVersion && r.Version != RestoreRunsSourceVersion || r.EngineRun == 0 || r.Mono > math.MaxInt64 || !canonicalContextNumber(r.From) || r.PlanFailed > 1 || r.Installed > 1 || r.Replayed > 1 || len(r.Attempts) > attempts {
 		return false
 	}
 	switch r.Unavailable {

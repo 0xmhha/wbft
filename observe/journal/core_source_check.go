@@ -462,6 +462,7 @@ type coreSourceEnv struct {
 	head    *types.Header
 	answers []inputlog.EnvCall
 	err     error
+	short   bool // err is a missing answer, not a different one
 }
 
 func (e *coreSourceEnv) Head() consensus.HeadInfo {
@@ -469,6 +470,7 @@ func (e *coreSourceEnv) Head() consensus.HeadInfo {
 }
 func (e *coreSourceEnv) pop(kind uint8, key types.Hash) (inputlog.EnvCall, bool) {
 	if e.err != nil || len(e.answers) == 0 {
+		e.short = e.short || e.err == nil
 		e.err = ErrCoreSource
 		return inputlog.EnvCall{}, false
 	}

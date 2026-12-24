@@ -109,6 +109,9 @@ func (n *node) runID() string {
 
 // faults is the fault-point handler of the node.
 func (n *node) faults(name string) {
+	if f := n.s.probe.crash; f != nil && f(n, name) {
+		panic(crashSignal{point: name})
+	}
 	for _, f := range n.s.sc.Faults {
 		if f.Node != n.v.address || f.Point != name {
 			continue
@@ -330,10 +333,14 @@ func (n *node) start() {
 	} else if reportsImport(opts) {
 		application = reportedImportApplication{n.app}
 	}
+	var walReads runner.WALReadSourceObserver
+	if f := n.s.probe.walReads; f != nil {
+		walReads = f(n)
+	}
 	processing, workers := n.processingModel()
 	r, err := runner.New(runner.Config{Core: opts, ReplayWAL: n.spec.ReplayWAL, Manual: true, Workers: workers, NextHeight: n.spec.NextHeight, ReceiveCache: receiveOptions, ValidatorHistory: n.spec.ValidatorHistory},
 		runner.Deps{Chain: n.app, App: application, Transport: dedup, Net: net, Signer: recSigner{signer, n}, WAL: log,
-			Clock: n.clock, Events: countingSink{n.ev, n.s}, Journal: functionalJournal, CoreSteps: coreSources, TimerSources: timerSources, AppQueueSources: appQueueSources, FinalizeSources: finalizeSources, InboxSources: inboxSources, InternalSources: internalSources, SelectionSources: selectionSources, ReceiveDispatchSources: receiveDispatchSources, Rand: n.rng.IntN, Faults: fh, Logger: n.s.logger(logcat.ConsensusRound), ModuleLogger: n.s.moduleLogger(), ManualProcessing: processing})
+			Clock: n.clock, Events: countingSink{n.ev, n.s}, Journal: functionalJournal, CoreSteps: coreSources, TimerSources: timerSources, AppQueueSources: appQueueSources, FinalizeSources: finalizeSources, InboxSources: inboxSources, InternalSources: internalSources, SelectionSources: selectionSources, ReceiveDispatchSources: receiveDispatchSources, WALReadSources: walReads, WALReadSourceLimits: wal.ReadSourceLimits{Frames: 1 << 20, Bytes: 1 << 30}, Rand: n.rng.IntN, Faults: fh, Logger: n.s.logger(logcat.ConsensusRound), ModuleLogger: n.s.moduleLogger(), ManualProcessing: processing})
 	if err != nil {
 		fail(err)
 		return
@@ -589,12 +596,18 @@ type recSigner struct {
 }
 
 func (s recSigner) SignVote(req privval.VoteRequest) (privval.VoteSignature, error) {
+	if f := s.n.s.probe.signing; f != nil {
+		f(s.n, req.Msg)
+	}
 	sig, err := s.FileSigner.SignVote(req)
 	switch {
 	case err == nil:
 		s.n.s.noteSigned(s.n, req.Msg)
 	case privval.IsRefusal(err) && !s.n.adversary:
 		s.n.s.refused++
+	}
+	if f := s.n.s.probe.signed; f != nil {
+		f(s.n, req, sig.Signature, err)
 	}
 	return sig, err
 }
