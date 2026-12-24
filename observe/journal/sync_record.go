@@ -8,8 +8,8 @@ import (
 )
 
 // SyncTraceVersion is the sync trace of a node; SyncTraceGapVersion that of
-// a node with the improvement pause_on_resync, whose records carry the gap
-// fields.
+// a node with the improvement pause_on_resync or limit_first_sync_stop,
+// whose records carry the gap fields.
 const (
 	SyncTraceVersion    uint64 = 1
 	SyncTraceGapVersion uint64 = 2
@@ -37,10 +37,13 @@ type SyncRec struct {
 	Mono                        time.Duration
 	WallNs                      int64
 	// Gap and GapKnown are the gap the application reported with the
-	// state. Reason names a control of the improvement pause_on_resync
-	// ("resync_gap" for a pause, "resync_stall" for a start after the
-	// synchronisation stopped advancing the head), with the limits in force (MinGap blocks,
-	// MaxStallMs). They are written only with that improvement; a record
+	// state. Reason names a control of an improvement: "resync_gap" for a
+	// pause of pause_on_resync, "resync_stall" for a start after the
+	// synchronisation stopped advancing the head, which ends such a pause
+	// or, with FirstBefore false, a stop that limit_first_sync_stop limits.
+	// MinGap (blocks) and MaxStallMs are the limits in force; the stop
+	// before the first success has no Reason and carries MaxStallMs when it
+	// is limited. They are written only with these improvements; a record
 	// without them keeps the bytes of SyncTraceVersion.
 	Gap        uint64
 	GapKnown   bool

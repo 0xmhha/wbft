@@ -125,9 +125,10 @@ type Node struct {
 	syncSuccess        *app.SyncState
 	syncSuccessRequest uint64
 	firstSync          bool // a synchronisation completed in this process
-	// The state of the improvement pause_on_resync, under syncMu: the core
-	// is stopped for a resynchronisation (resyncPaused) since the head
-	// resyncHead, resyncSynced tells that the synchronisation reported a
+	// The state of the improvements pause_on_resync and
+	// limit_first_sync_stop, under syncMu: the core is stopped for a
+	// synchronisation (resyncPaused) since the head resyncHead and the time
+	// resyncSince, resyncSynced tells that the synchronisation reported a
 	// head since then, the stall timer resyncStall wakes the sync loop
 	// through resyncWake, and resyncStallUsed keeps a synchronisation whose
 	// stall started the core from stopping it again.
@@ -135,8 +136,15 @@ type Node struct {
 	resyncSynced    bool
 	resyncStallUsed bool
 	resyncHead      types.Height
+	resyncSince     time.Duration
 	resyncStall     runner.Timer
 	resyncWake      chan struct{}
+	// With limit_first_sync_stop: how long synchronisations that ended
+	// without success kept the core stopped without progress, and whether
+	// that used up the limit, after which no synchronisation stops the core
+	// until one succeeded.
+	firstStallSpent time.Duration
+	firstStallUsed  bool
 }
 
 type lifeState uint8

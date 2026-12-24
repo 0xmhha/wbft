@@ -21,14 +21,21 @@ import (
 	"github.com/0xmhha/wbft/types"
 )
 
-// TestFourValidators runs four validators connected by the development
-// transport. They agree on every block, and the chain continues with one
-// validator stopped (three of four are a quorum).
-func TestFourValidators(t *testing.T) {
-	if testing.Short() {
-		t.Skip("network test")
-	}
-	const n = 4
+// testNetwork is a running network of validators connected by the
+// development transport.
+type testNetwork struct {
+	addrs []types.Address
+	apps  []*testApp
+	nodes []*Node
+	mems  []*fsys.Mem
+	trs   []*devnet.Transport
+}
+
+// startNetwork starts n validators with cfg, whose data directory is
+// /data in the file system of each.
+func startNetwork(t *testing.T, n int, cfg Config) testNetwork {
+	t.Helper()
+	cfg.DataDir = "/data"
 	keys := make([][]byte, n)
 	addrs := make([]types.Address, n)
 	for i := range keys {
@@ -69,7 +76,7 @@ func TestFourValidators(t *testing.T) {
 	for i := range nodes {
 		apps[i] = newTestApp(cj, g)
 		mems[i] = fsys.NewMem()
-		nd, err := New(Config{DataDir: "/data"}, Deps{App: apps[i], Authority: apps[i], Transport: trs[i], fs: mems[i], key: keys[i]})
+		nd, err := New(cfg, Deps{App: apps[i], Authority: apps[i], Transport: trs[i], fs: mems[i], key: keys[i]})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,6 +97,19 @@ func TestFourValidators(t *testing.T) {
 			_ = trs[i].Close()
 		}
 	})
+	return testNetwork{addrs: addrs, apps: apps, nodes: nodes, mems: mems, trs: trs}
+}
+
+// TestFourValidators runs four validators connected by the development
+// transport. They agree on every block, and the chain continues with one
+// validator stopped (three of four are a quorum).
+func TestFourValidators(t *testing.T) {
+	if testing.Short() {
+		t.Skip("network test")
+	}
+	const n = 4
+	net := startNetwork(t, n, Config{})
+	addrs, apps, nodes, mems, trs := net.addrs, net.apps, net.nodes, net.mems, net.trs
 
 	// A subscription of node 1 to ROUND_ENTER of heights 2 and 3.
 	var from, to rpc.HeightArg

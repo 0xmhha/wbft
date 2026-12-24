@@ -232,7 +232,7 @@ func (s *service) OnSyncState(st app.SyncState) {
 	}
 	s.n.syncMu.Unlock()
 	rec := &journal.SyncRec{Stage: "requested", Request: request, Syncing: st.Syncing, Success: st.Success, SequenceExhausted: request == 0}
-	if s.n.coreImprovements.Has(consensus.PauseOnResync) {
+	if s.n.limitsSyncStops() {
 		rec.Gap, rec.GapKnown = st.Gap, st.GapKnown
 	}
 	s.n.recordSync(rec)
