@@ -10,9 +10,9 @@ import (
 	"github.com/0xmhha/wbft/observe/journal"
 )
 
-// startResyncNode starts a validator with the improvements and the stall
-// limit after its first synchronisation completed.
-func startResyncNode(t *testing.T, improvements []string, stall time.Duration) (*Node, *testApp, fsys.FS, uint64) {
+// startSyncNode starts a validator with the improvements and the stall
+// limit; no synchronisation started yet.
+func startSyncNode(t *testing.T, improvements []string, stall time.Duration) (*Node, *testApp, fsys.FS) {
 	t.Helper()
 	key := testKey(0)
 	cj, g := testGenesis(t, key)
@@ -26,6 +26,14 @@ func startResyncNode(t *testing.T, improvements []string, stall time.Duration) (
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stop(t, n) })
+	return n, a, fs
+}
+
+// startResyncNode starts a validator with the improvements and the stall
+// limit after its first synchronisation completed.
+func startResyncNode(t *testing.T, improvements []string, stall time.Duration) (*Node, *testApp, fsys.FS, uint64) {
+	t.Helper()
+	n, a, fs := startSyncNode(t, improvements, stall)
 	var op uint64
 	for _, st := range []app.SyncState{{Syncing: true}, {Success: true}} {
 		a.cons.OnSyncState(st)

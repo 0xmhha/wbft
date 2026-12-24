@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math/big"
 	"path/filepath"
@@ -197,8 +198,11 @@ func preparedLifecycleWait(t *testing.T, clock *preparedLifecycleClock, why stri
 	t.Fatal("normal prepared lifecycle did not reach " + why)
 }
 
+// The mode sync_limit starts the core again through limit_first_sync_stop,
+// while the synchronisation that stopped it still runs: the validator takes
+// part again at its old height with its earlier votes.
 func TestNormalPreparedNodeLifecycle(t *testing.T) {
-	for _, mode := range []string{"engine", "reopen"} {
+	for _, mode := range []string{"engine", "reopen", "sync_limit"} {
 		t.Run(mode, func(t *testing.T) {
 			keys := [][]byte{testKey(0), testKey(1), testKey(2), testKey(3)}
 			raw, genesis := testGenesis(t, keys...)
@@ -231,7 +235,11 @@ func TestNormalPreparedNodeLifecycle(t *testing.T) {
 				wires = append(wires, wire)
 				var err error
 				// No optional improvement enables this default local protection.
-				n, err = New(Config{DataDir: dir, RunID: fmt.Sprintf("prepared-lifetime-%d", lifetime)}, Deps{App: a, Authority: a, Transport: wire, Events: events, key: keys[0], clock: clock})
+				var improvements []string
+				if mode == "sync_limit" {
+					improvements = []string{"limit_first_sync_stop"}
+				}
+				n, err = New(Config{DataDir: dir, RunID: fmt.Sprintf("prepared-lifetime-%d", lifetime), Improvements: improvements}, Deps{App: a, Authority: a, Transport: wire, Events: events, key: keys[0], clock: clock})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -277,8 +285,7 @@ func TestNormalPreparedNodeLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			control := func(state app.SyncState, after uint64, want string) *journal.SyncRec {
-				a.cons.OnSyncState(state)
+			processed := func(after uint64, want string) *journal.SyncRec {
 				var found *journal.SyncRec
 				preparedLifecycleWait(t, clock, "processed sync control", func() bool {
 					if err := n.journal.Sync(); err != nil {
@@ -304,11 +311,18 @@ func TestNormalPreparedNodeLifecycle(t *testing.T) {
 				}
 				return found
 			}
+			control := func(state app.SyncState, after uint64, want string) *journal.SyncRec {
+				a.cons.OnSyncState(state)
+				return processed(after, want)
+			}
 			beforeSends := map[codec.Code]int{}
-			if mode == "engine" {
+			if mode != "reopen" {
 				for _, code := range []codec.Code{codec.CodePrepare, codec.CodeCommit} {
 					beforeSends[code] = len(wire.own(code))
 				}
+			}
+			switch mode {
+			case "engine":
 				stopped := control(app.SyncState{Syncing: true}, 0, "stop")
 				if stopped.FirstBefore || stopped.FirstAfter {
 					t.Fatal("initial sync policy changed")
@@ -323,7 +337,21 @@ func TestNormalPreparedNodeLifecycle(t *testing.T) {
 					t.Fatal("first-success guard changed", success, guarded)
 				}
 				control(app.SyncState{Success: true}, guarded.Operation, "none")
-			} else {
+			case "sync_limit":
+				stopped := control(app.SyncState{Syncing: true}, 0, "stop")
+				clock.advance(defaultResyncPauseMaxStall)
+				if started := processed(stopped.Operation, "start"); !started.Syncing || started.Reason != "resync_stall" {
+					t.Fatal("the limit did not start the core during the synchronisation", started)
+				}
+				other := *block.Header
+				other.Time++
+				for code, kind := range map[codec.Code]types.SealType{codec.CodePrepare: types.PrepareSeal, codec.CodeCommit: types.CommitSeal} {
+					m := &codec.Message{Code: code, View: proposal.View, Digest: codec.BlockHash(&other)}
+					if _, err := n.signer.SignVote(privval.VoteRequest{Msg: m, SealData: codec.SealData(&other, 0, kind)}); !errors.Is(err, privval.ErrDoubleSign) {
+						t.Fatal("a vote for another block in the same view was not refused", code, err)
+					}
+				}
+			default:
 				stop(t, n)
 				start(2)
 			}

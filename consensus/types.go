@@ -298,6 +298,13 @@ const (
 	// WBFT-HDR-061, WBFT-SM-024, WBFT-SEC-081 and WBFT-APP-100 for local
 	// records only.
 	IgnoreLocalBadBlocks
+	// LimitFirstSyncStop limits the stop of the core before the first
+	// successful synchronisation: when the synchronisations have not
+	// advanced the head for a limit while the core was stopped, the core
+	// starts and no synchronisation stops it again until one succeeded. It
+	// departs from SNET-SYNC-030, which keeps the core stopped for as long
+	// as such a synchronisation runs.
+	LimitFirstSyncStop
 )
 
 // RestartSafety is the set of the restart-safety rules of the core. Nodes
@@ -347,6 +354,7 @@ var improvementNames = [...]string{
 	RequireLowSMessages:          "require_low_s_messages",
 	RequireCanonicalRoundChanges: "require_canonical_round_changes",
 	IgnoreLocalBadBlocks:         "ignore_local_bad_blocks",
+	LimitFirstSyncStop:           "limit_first_sync_stop",
 }
 
 // ParseImprovement finds a known local behavior by its reported name.

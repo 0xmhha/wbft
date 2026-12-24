@@ -1151,6 +1151,44 @@ optional trailing RLP fields; without the setting the records keep their
 original bytes. Validity and votes are unchanged. Several validators pausing
 at once can delay progress, which is why the setting is off by default.
 
+### Limiting the stop before the first synchronisation
+
+A core that stopped for a synchronisation before the first successful one
+starts again only when a synchronisation ends (SNET-SYNC-030), however long
+that takes and whether or not it stores blocks. When the synchronisations of
+too many validators run without result at the same time, for example in a
+network that starts together, no block is decided until one of them ends.
+
+`limit_first_sync_stop` is a default-off local setting that limits this stop:
+when the head has not advanced through synchronisation for
+`node.Config.ResyncPauseMaxStall` (default 30 s), the core starts at the
+current head, and no synchronisation stops it again until one succeeded. Only
+heads that the synchronisation stored count, as in the section above.
+Synchronisations that end without success share the limit, so one after the
+other cannot hold the core for longer. The synchronisation goes on, the core
+follows the heads it stores, and its success counts as the first one. The
+setting works without `pause_on_resync` and with it; that one acts only after
+the first success.
+
+The application is not told of the start. One that refuses to build blocks
+while it synchronises still refuses them, so the validator then votes without
+proposing. For the setting to help when every validator is in this state, the
+application has to build blocks when the core asks for them.
+
+What the setting trades: the node departs from SNET-SYNC-030, and only this
+node does. A validator that really is behind, and whose synchronisation stores
+nothing for the limit, takes part again at its old height. There it can only
+send votes for heights the network has decided already, which its peers drop as
+old messages, until its synchronisation goes on. The sign state still holds:
+the validator repeats its earlier votes and refuses a different one for the
+same view. Validity and votes are unchanged. A longer limit gives a slow
+synchronisation more time, a shorter one ends a stop without result sooner.
+
+The setting shares `Core.SyncTrace = 2` and the optional record fields with
+`pause_on_resync`. The limited stop has no reason and carries the limit; the
+start after the limit has the reason `resync_stall` with the first-success
+guard still unset.
+
 
 ### Epoch information before voting
 

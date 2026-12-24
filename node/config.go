@@ -91,8 +91,10 @@ type Config struct {
 	// pause_on_resync: a synchronisation after the first one that reports a
 	// gap of at least ResyncPauseMinGap blocks (zero: 32) stops the core,
 	// and the core starts again when the synchronisation has not advanced
-	// the head for ResyncPauseMaxStall (zero: 30 s) or ends. They are
-	// ignored without the improvement.
+	// the head for ResyncPauseMaxStall (zero: 30 s) or ends.
+	// ResyncPauseMaxStall is also the limit of limit_first_sync_stop, for
+	// the stop before the first successful synchronisation. They are ignored
+	// without these improvements.
 	ResyncPauseMinGap   uint64
 	ResyncPauseMaxStall time.Duration
 	// Improvements changes the node default set (consensus.NodeDefaults) of
