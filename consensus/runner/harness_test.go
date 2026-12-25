@@ -220,12 +220,17 @@ type fakeApp struct {
 	builds    []consensus.RequestBuild
 	finalized []*types.Block
 	onFinal   func(b *types.Block)
+	onBuild   func(req consensus.RequestBuild)
 }
 
 func (a *fakeApp) ReadyToBuild(req consensus.RequestBuild, _ time.Duration, _ <-chan struct{}) {
 	a.mu.Lock()
 	a.builds = append(a.builds, req)
+	f := a.onBuild
 	a.mu.Unlock()
+	if f != nil {
+		f(req)
+	}
 }
 func (a *fakeApp) FinalizeBlock(b *types.Block, _ types.Round) error {
 	a.mu.Lock()

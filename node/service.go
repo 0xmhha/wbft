@@ -60,7 +60,7 @@ func (s *service) PrepareConsensusFields(ctx context.Context, h *types.Header) (
 	}
 	var ep, ec []types.SealEntry
 	if r := s.n.Runner(); r != nil {
-		ep, ec = r.Snapshot().ExtraSeals(parent)
+		ep, ec = r.ExtraSeals(parent)
 	}
 	return header.PrepareProposal(view.env(""), h, header.ProposalInputs{Coinbase: signer.Address(),
 		Signer: randaoSigner{signer, view.cfg.ChainID, h.Number}, ExtraPrepared: ep, ExtraCommitted: ec,

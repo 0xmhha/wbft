@@ -512,6 +512,9 @@ type probe struct {
 	lostBlock   func(from, dst *node, b *types.Block) bool
 	// walReads returns the observer of the restore of a node that starts.
 	walReads func(n *node) runner.WALReadSourceObserver
+	// eagerBuild makes every builder assemble its block during the core step
+	// that asks for it, before it waits.
+	eagerBuild bool
 	// imported sees every block that becomes the head of a node.
 	imported func(n *node, h uint64)
 	// finished replaces the stop height of the scenario.
