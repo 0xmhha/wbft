@@ -1343,6 +1343,9 @@ and `wbft_nodeInfo`; journal metadata retains the exact mask.
 `commit_watchdog` resets the round timer after a block is decided. While import
 is pending and the block is not marked bad, expiry renews the monitor without
 changing rounds. Successful import cancels it and waits for the new-head event.
+That event does not come when the node cannot take over the observation state of
+the block; the node then has to be started again (see
+`docs/observation-node.md`, "State, recovery and status").
 A bad block still permits round recovery, and the existing F+1 path remains
 available. A slow application can therefore keep this node at the decided view
 longer than the default behavior.
