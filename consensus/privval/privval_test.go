@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -128,6 +129,15 @@ func TestSignRules(t *testing.T) {
 			}
 			return s
 		}
+		// PRE-PREPARE: round 0 and later rounds alike.
+		for _, r := range []uint64{0, 3} {
+			a := mustSign(t, s, preprepare(10, r, 1))
+			s = next()
+			if b := mustSign(t, s, preprepare(10, r, 1)); !b.Reused || !bytes.Equal(a.Signature, b.Signature) {
+				t.Fatal("PRE-PREPARE re-sign")
+			}
+			refused(t, s, preprepare(10, r, 2), ErrDoubleSign)
+		}
 		// PREPARE and COMMIT: same payload -> stored; different -> refused.
 		for _, code := range []codec.Code{codec.CodePrepare, codec.CodeCommit} {
 			a := mustSign(t, s, vote(code, view(10, 0), 1))
@@ -138,15 +148,6 @@ func TestSignRules(t *testing.T) {
 			}
 			refused(t, s, vote(code, view(10, 0), 2), ErrDoubleSign)
 			mustSign(t, s, vote(code, view(10, 1), 2)) // another round
-		}
-		// PRE-PREPARE: round 0 and later rounds alike.
-		for _, r := range []uint64{0, 3} {
-			a := mustSign(t, s, preprepare(10, r, 1))
-			s = next()
-			if b := mustSign(t, s, preprepare(10, r, 1)); !b.Reused || !bytes.Equal(a.Signature, b.Signature) {
-				t.Fatal("PRE-PREPARE re-sign")
-			}
-			refused(t, s, preprepare(10, r, 2), ErrDoubleSign)
 		}
 		// ROUND-CHANGE: the COMMIT of round 1 at 10 sets the lock floor.
 		refused(t, s, roundChange(10, 2, nil, 0), ErrDoubleSign)
@@ -177,6 +178,81 @@ func TestSignRules(t *testing.T) {
 		if h, ok := s.LastHeight(); !ok || h.CmpUint64(12) != 0 {
 			t.Fatalf("last height %v %v", h, ok)
 		}
+	}
+}
+
+// A round that the validator has left with a COMMIT of a later round or with a
+// ROUND-CHANGE gets no new vote. A signature that the state holds is returned.
+func TestVotesBelowSignedRound(t *testing.T) {
+	below := []VoteRequest{preprepare(10, 1, 9), vote(codec.CodePrepare, view(10, 1), 9), vote(codec.CodeCommit, view(10, 1), 9)}
+	commit := vote(codec.CodeCommit, view(10, 0), 1)
+	for _, tt := range []struct {
+		name   string
+		before []VoteRequest // in round 0
+		last   VoteRequest   // in round 2
+	}{
+		{"COMMIT", nil, vote(codec.CodeCommit, view(10, 2), 1)},
+		{"COMMIT after a COMMIT", []VoteRequest{commit}, vote(codec.CodeCommit, view(10, 2), 1)},
+		{"ROUND-CHANGE", nil, roundChange(10, 2, nil, 0)},
+		{"ROUND-CHANGE with a prepared block", []VoteRequest{commit}, roundChange(10, 2, rp(0), 1)},
+		{"ROUND-CHANGE of a released block", []VoteRequest{commit}, released(roundChange(10, 2, nil, 0))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := fsys.NewMem()
+			var sources []Source
+			open := func() *FileSigner {
+				if err := fs.MkdirAll("/pv", 0o700); err != nil {
+					t.Fatal(err)
+				}
+				s, err := NewKeySignerWithOptions(Options{FS: fs, Sources: &SourceOptions{Namespace: "rounds", Records: 64, Bytes: 4 << 20,
+					Observe: func(s Source) { sources = append(sources, s) }}}, testKey(0), "/pv/state")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			s := open()
+			before := append([]VoteRequest{preprepare(10, 0, 1), vote(codec.CodePrepare, view(10, 0), 1)}, tt.before...)
+			for _, req := range before {
+				mustSign(t, s, req)
+			}
+			// A PREPARE does not end the rounds below it.
+			mustSign(t, s, vote(codec.CodePrepare, view(10, 5), 5))
+			mustSign(t, s, vote(codec.CodePrepare, view(10, 1), 1))
+			mustSign(t, s, tt.last)
+			for range 2 {
+				for _, req := range below {
+					refused(t, s, req, ErrDoubleSign)
+				}
+				for _, req := range before {
+					if !mustSign(t, s, req).Reused {
+						t.Fatal("a stored signature was made again")
+					}
+				}
+				s = open()
+			}
+			// The votes of the round itself and of a later one are signed.
+			for _, r := range []uint64{2, 3} {
+				mustSign(t, s, preprepare(10, r, 1))
+				mustSign(t, s, vote(codec.CodePrepare, view(10, r), 1))
+				mustSign(t, s, vote(codec.CodeCommit, view(10, r), 1))
+			}
+			// The next height starts at round 0 again.
+			mustSign(t, s, vote(codec.CodePrepare, view(11, 0), 1))
+			mustSign(t, s, vote(codec.CodeCommit, view(11, 0), 1))
+			// The independent check of the recorded operations agrees, and it
+			// finds a refusal that is recorded as a signature.
+			limits := SourceLimits{Lifetimes: 4, Operations: 64, Records: 256, Bytes: 16 << 20}
+			report, err := CheckSources(sources, limits)
+			if err != nil || report.Status != "consistent" || report.Refused != 6 {
+				t.Fatal(report, err)
+			}
+			i := slices.IndexFunc(sources, func(s Source) bool { return s.Result == "double_sign" })
+			sources[i].Result = "ok"
+			if report, err := CheckSources(sources, limits); err == nil || report.Status != "inconsistent" {
+				t.Fatal(report, err)
+			}
+		})
 	}
 }
 

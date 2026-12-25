@@ -445,8 +445,16 @@ func independentSourceTransition(before publicState, s Source) (publicState, str
 				}
 			}
 		}
-	} else if index >= 0 {
-		return next, "double_sign", false, nil
+	} else {
+		if index >= 0 {
+			return next, "double_sign", false, nil
+		}
+		for _, r := range before.Records {
+			later := r.Code == uint64(codec.CodeCommit) || r.Code == uint64(codec.CodeRoundChange)
+			if later && r.Seq.Cmp(seq) == 0 && r.Round.Cmp(round) > 0 {
+				return next, "double_sign", false, nil
+			}
+		}
 	}
 	if s.Result == "unproven" && sourceUnsettled(before) {
 		return next, "unproven", false, nil

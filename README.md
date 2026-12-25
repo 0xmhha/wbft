@@ -1298,10 +1298,10 @@ Known limit: with `bind_prior_head`, `RoundChangeRetry` or `NextHeight` the
 replay leaves out no step. When the cut step is among the records from before
 the block, such a node refuses to start. When it comes later, the node starts
 from the records from before the block only, and without a lock that a later
-run got. The sign state still refuses a second vote for a view. It also
-refuses a ROUND-CHANGE of the height without that lock, so the validator does
-not help to change the round until it gets a newer lock or the height ends.
-The height can stop only if the validators without it are no quorum.
+run got. The next section describes what the sign state refuses then. The
+validator does not help to change the round until it gets a newer lock or the
+height ends. The height can stop only if the validators without it are no
+quorum.
 
 For this the log keeps the current height and the one before it, however often
 the core or the process started within them. When a height ends, the node
@@ -1330,6 +1330,39 @@ Some nodes cannot follow these steps:
 A reader that checks records against an earlier copy of the event schema
 rejects a `NODE_START` record with `app_behind`. It needs the schema that has
 the field.
+
+### Starting without the state of the core
+
+A core restores its round and its lock from the write-ahead log. It starts at
+round 0 of the height without them when the log is missing or damaged, or when
+the replay stops, for example because an option changed that the log depends
+on. `ENGINE_START` then has a replay that is not complete. The sign state still
+restricts what such a validator signs at the height:
+
+- A vote for a view that it has signed is only repeated.
+- A new PRE-PREPARE, PREPARE or COMMIT is refused in a round below its highest
+  COMMIT or ROUND-CHANGE. Without this rule, validators that lost their state
+  could decide a block in round 0 although another node has stored the block of
+  a later round, without any faulty validator.
+- A ROUND-CHANGE without the lock is refused after a COMMIT, except when the
+  bad-block rule released the block.
+
+Every refusal is a HEALTH record `privval_refusal`, and the error of the signer
+is `privval.ErrDoubleSign`.
+
+The rules can cost time. The validator votes again when its core is back in the
+round that it had reached. When all validators lose their log in the same
+round, the height takes about as long as it took to get there. In the simulator
+with four validators and no limit for the round timeout this was 14 seconds
+after round 3 and 8.5 minutes after round 8, instead of 0.1 seconds with the
+log. When too many validators signed a COMMIT and lost their lock, the height
+stands still until a node that stored its block is back. So keep the log
+together with the sign state, and do not change such an option while a height
+takes longer than usual.
+
+Without `cancel_stale_retries` a validator can send a ROUND-CHANGE for a later
+round at the start of a height, from a retry that was queued before the new
+head. It then votes at that height from that round on.
 
 ### Sign state with missing votes
 
