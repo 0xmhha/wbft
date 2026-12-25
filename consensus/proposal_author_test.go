@@ -90,6 +90,84 @@ func TestProposalAuthorNormalPair(t *testing.T) {
 	}
 }
 
+// The option decides a fresh proposal whose block names another validator as
+// its author. The proposer signs its own message in both cases; only the
+// coinbase of the block differs. Without the option the reference rule holds:
+// the core compares the sender with the proposer and not with the coinbase.
+func TestProposalAuthorOfFreshProposal(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		for round := uint64(0); round < 2; round++ {
+			for _, own := range []bool{true, false} {
+				t.Run(fmt.Sprintf("enabled=%t/round=%d/own=%t", enabled, round, own), func(t *testing.T) {
+					flags := RestartSafety
+					if enabled {
+						flags = flags.With(BindFreshProposalAuthor)
+					}
+					proposer, author := int(round), int(round)
+					if !own {
+						author = 2
+					}
+					// enter takes h to the round, with its own block if it built one.
+					// Round 1 needs a quorum of ROUND-CHANGEs; none has a prepared block.
+					enter := func(h *harness, built *types.Block) (rcs []*codec.Message) {
+						if round > 0 {
+							h.roundTimeout()
+						}
+						if built != nil {
+							h.step(Request{Block: built})
+						}
+						if round == 0 {
+							return nil
+						}
+						for _, i := range []int{0, 2, 3} {
+							rc := h.roundChange(i, view(10, 1), nil, nil, nil)
+							h.deliver(i, rc)
+							rcs = append(rcs, rc)
+						}
+						return rcs
+					}
+
+					// The node that receives the proposal.
+					in := newHarness(t, 4, 3)
+					withImprovements(in, flags)
+					in.start()
+					rcs := enter(in, nil)
+					block := in.block(10, 1, in.addrs[author])
+					in.deliver(proposer, in.preprepare(proposer, view(10, round), block, rcs, nil))
+					sent := in.broadcasts()
+					if own || !enabled {
+						in.expect(Process, rowPreprepareAccept, true)
+						in.wantView(10, round, Preprepared)
+						if len(sent) != 1 || sent[0].Msg.Code != codec.CodePrepare || sent[0].Msg.Digest != blockHash(block) {
+							t.Fatal("no PREPARE for the accepted proposal", sent)
+						}
+					} else {
+						in.expect(Process, rowPreprepareReject, false)
+						in.wantView(10, round, AcceptRequest)
+						if len(sent) != 0 {
+							t.Fatal("vote for a refused proposal", sent)
+						}
+					}
+
+					// The node whose application built the block.
+					out := newHarness(t, 4, proposer)
+					withImprovements(out, flags)
+					out.start()
+					enter(out, block)
+					sent = out.broadcasts()
+					if own || !enabled {
+						if len(sent) != 1 || sent[0].Msg.Code != codec.CodePreprepare || blockHash(sent[0].Msg.Proposal) != blockHash(block) {
+							t.Fatal("proposal not sent", sent)
+						}
+					} else if len(sent) != 0 {
+						t.Fatal("proposal of another author sent", sent)
+					}
+				})
+			}
+		}
+	}
+}
+
 // These are pure metadata inputs, not signed frames sent to a running node.
 // Signature recovery and membership are prerequisites of the production caller.
 func TestProposalAuthorCertificateContext(t *testing.T) {
