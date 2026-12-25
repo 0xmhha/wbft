@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/0xmhha/wbft/crypto/keccak"
 	"github.com/0xmhha/wbft/internal/fsys"
 	"github.com/0xmhha/wbft/observe/event"
+	"github.com/0xmhha/wbft/observe/event/schema"
 	"github.com/0xmhha/wbft/observe/journal"
 	"github.com/0xmhha/wbft/p2p/transport"
 	"github.com/0xmhha/wbft/types"
@@ -291,6 +293,34 @@ type eventLog struct {
 	stamps []event.Stamp // of recs, by index
 }
 
+var eventSchema = sync.OnceValues(schema.Load)
+
+// newEventLog returns a log whose records are checked with the event schema
+// when the test ends.
+func newEventLog(t *testing.T) *eventLog {
+	l := &eventLog{}
+	t.Cleanup(func() {
+		check, err := eventSchema()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var line bytes.Buffer
+		w := event.NewWriter(&line, types.Address{1}, "run-1")
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for i, r := range l.recs {
+			line.Reset()
+			if err := w.Write(r, l.stamps[i]); err != nil {
+				t.Fatal(err)
+			}
+			if err := check.Validate(line.Bytes()); err != nil {
+				t.Errorf("%v\n%s", err, line.Bytes())
+			}
+		}
+	})
+	return l
+}
+
 func (l *eventLog) Write(r event.Record, at event.Stamp) error {
 	l.mu.Lock()
 	l.recs, l.stamps = append(l.recs, r), append(l.stamps, at)
@@ -433,7 +463,7 @@ func (n *tnode) tryBoot() error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.events = &eventLog{}
+	n.events = newEventLog(t)
 	d := Deps{Chain: n.chain, App: n.app, Transport: dd, Net: n.net,
 		ReceiveRecoveryChecked: n.receiveRecoveryChecked, ReceiveFailureHit: n.receiveFailureHit,
 		InboxFailureSources: n.inboxFailureSources, ReceiveFailureDiagnostics: n.receiveFailureDiagnostics,

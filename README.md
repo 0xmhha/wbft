@@ -76,8 +76,8 @@ simulation)** covers:
 - `observe/event` and `observe/journal`: the event vocabulary with a JSON
   Lines writer, the schema of the event records
   (`observe/event/schema/events-v1.json`, JSON Schema 2020-12, which the
-  simulator and the node tests check every record they write against), and
-  the message journal (a store of its own with pruning by
+  simulator and the tests of the runner and the node check every record they
+  write against), and the message journal (a store of its own with pruning by
   height and size). `cmd/wbft-journal` reports on a journal directory
   (`stat`), checks it (`verify`), prunes it (`prune`) and exports it, also
   while a node writes it: as a bundle (`export`, a tar file of the segments

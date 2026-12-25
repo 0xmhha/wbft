@@ -137,7 +137,7 @@ func bootNoReplay(t *testing.T, n *tnode) {
 		t.Fatal(err)
 	}
 	dd, _ := transport.NewDedup(n.net, transport.DedupOptions{Self: n.k.addrs[n.self]})
-	n.events = &eventLog{}
+	n.events = newEventLog(t)
 	r, err := New(Config{Core: n.opts, Manual: true}, Deps{Chain: n.chain, App: n.app, Transport: dd, Net: n.net,
 		Signer: n.signer, WAL: l2, Clock: n.clock, Events: n.events})
 	if err != nil {

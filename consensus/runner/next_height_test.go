@@ -87,7 +87,7 @@ func (n *nextHeightNode) boot() {
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	n.log, n.events = log, &eventLog{}
+	n.log, n.events = log, newEventLog(n.t)
 	n.r, err = New(Config{Core: n.opts, ReplayWAL: true, Manual: true, NextHeight: n.limits, ReceiveCache: n.receiveCache}, Deps{Chain: n.chain, App: &fakeApp{}, Clock: n.clock, WAL: log, Journal: n.jw, Events: n.events, Rand: func(int) int { return 0 }})
 	if err != nil {
 		n.t.Fatal(err)
@@ -599,7 +599,7 @@ func TestNextHeightFreshProcessAfterNormalSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.log = log
-	n.events = &eventLog{}
+	n.events = newEventLog(t)
 	n.r, err = New(Config{Core: n.opts, ReplayWAL: true, Workers: 1, NextHeight: n.limits}, Deps{Chain: lockedNextHeightChain{n.chain}, App: &fakeApp{}, Clock: clock, WAL: log, Events: n.events})
 	if err != nil {
 		t.Fatal(err)
