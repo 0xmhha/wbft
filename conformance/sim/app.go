@@ -67,6 +67,7 @@ type app struct {
 	bad     map[types.Hash]bool
 	// local holds the bad blocks recorded for a reason local to the node.
 	local   map[types.Hash]bool
+	failed  map[types.Hash]bool // blocks whose first import left no record
 	pending map[uint64]*types.Block
 	gen     int // import generation; pending imports of an earlier one are dropped
 	// importing is set while a reported commit import is in flight; a clean
@@ -76,7 +77,7 @@ type app struct {
 
 func newApp(n *node) *app {
 	a := &app{n: n, chain: newMemChain(n.s.genesis), snaps: map[types.Hash]*source.AuthoritySnapshot{},
-		bad: map[types.Hash]bool{}, local: map[types.Hash]bool{}, pending: map[uint64]*types.Block{}}
+		bad: map[types.Hash]bool{}, local: map[types.Hash]bool{}, failed: map[types.Hash]bool{}, pending: map[uint64]*types.Block{}}
 	switch n.spec.BuildQueuePolicy {
 	case BuildQueueSerial:
 		a.serial = newSerialBuilder(a)
@@ -335,6 +336,19 @@ func (a *app) importDelay(b *types.Block) time.Duration {
 	}
 	return d
 }
+
+// failsWithoutRecord reports whether this is the first import of a block of
+// FailedImports with NoRecordAtProposer at its proposer.
+func (a *app) failsWithoutRecord(b *types.Block) bool {
+	for _, x := range a.n.s.sc.App.FailedImports {
+		if hash := codec.BlockHash(b.Header); x.NoRecordAtProposer && x.Height == index(b.Header) && x.Proposer == b.Header.Coinbase && x.Proposer == a.n.v.address && !a.failed[hash] {
+			a.failed[hash] = true
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) finalizeImport(b *types.Block) error {
 	return a.scheduleImport(b, event.PathSealedLocally)
 }
@@ -399,13 +413,14 @@ func (a *app) importBlock(b *types.Block, path string) error {
 		// when a repeated finalize arrives after the height was decided
 		// otherwise. A localImportFail block fails its first import only,
 		// and its record is of a local cause.
-		a.bad[hash] = true
+		recorded := a.bad[hash] || !a.failsWithoutRecord(b)
+		a.bad[hash] = recorded
 		a.local[hash] = local
 		delete(a.pending, h)
 		if a.n.r != nil && a.n.alive {
 			// What a node records for an application's OnImportFailed.
 			_ = a.n.ev.Write(event.Record{Kind: event.ImportFail, Fields: map[string]any{"number": b.Header.Number.String(),
-				"hash": "0x" + hex.EncodeToString(codec.BlockHash(b.Header).Bytes()), "path": path, "recorded_bad": true}}, a.n.stamp())
+				"hash": "0x" + hex.EncodeToString(codec.BlockHash(b.Header).Bytes()), "path": path, "recorded_bad": recorded}}, a.n.stamp())
 		}
 		return errImportFail
 	}
