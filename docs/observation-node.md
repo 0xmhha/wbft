@@ -79,7 +79,18 @@ writes `state.rlp`. The node logs an error that names the block and the cause,
 and emits a `HEALTH` event with `what` = `observation_unavailable`. It then
 refuses headers and proposals with `app.ErrTemporary`: the failure says nothing
 about the header (see "Temporary refusals"). Fix the cause and start the node
-again.
+again; nothing else ends this state.
+
+Until then the node stores no later block, and the consensus core is not told
+of the block whose state could not be written. A validator votes for no later
+block, with every setting of the core. It keeps its peers, so only the error,
+the `HEALTH` event, the status `UNAVAILABLE` in `wbft_nodeInfo.observation` and
+a head that stands still show it. The others see an offline validator. When more
+than F validators are in this state at once, for example because their disks fill
+up at the same time, the network decides no block until enough of them were
+started again. Measured with four validators: with one of them in this state
+the other three went on, with two the chain stood still, and it went on after
+the two were started again.
 Witness spool errors are exposed separately. `wbft_nodeInfo.observation`
 reports the policy digest, H, activation, k, latest matured and last settled
 intervals, local witness count/drops/errors and availability. These counters
@@ -157,11 +168,20 @@ and nothing about the header. For such a block an application should
 - wait before it tries again. After a failed write of `state.rlp` every check
   fails until the node starts again, so retries without a pause never end.
 
-A node with `commit_watchdog` should also have `ignore_local_bad_blocks`. When
-the import of a decided block fails and the application does not record the
-block as bad, `commit_watchdog` alone keeps the node in the decided view until
-the block arrives on another path or enough other validators change the round.
-With both settings, the next round timeout starts the next round.
+A validator with `commit_watchdog` should also have `ignore_local_bad_blocks`.
+When the import of a decided block fails and the application does not record
+the block as bad, `commit_watchdog` alone keeps the node in the decided view
+until the block arrives on another path or F+1 other validators change the
+round. With both settings, the next round timeout starts the next round. Select
+both on every validator: the round changes of F validators or fewer do not move
+those that have `commit_watchdog` alone.
+
+The next round does not make the block checkable. A node that still cannot check
+it refuses it there as well, and with more than F such validators no round
+decides it until they can. The settings do not help after a failed write of
+`state.rlp` either: the block was stored then, and only a new start lets the
+node go on. A node without a validator key runs no consensus core, so the two
+settings have no effect there.
 
 ## JSON configuration
 
