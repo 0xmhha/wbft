@@ -805,14 +805,25 @@ func (r *Runner) afterReplayTimers(timers []*consensus.ArmTimer, snap *consensus
 // whose log holds its block or its proposal for the view is not asked
 // again. The request is not an output of a replayed step: its event has no
 // step and its wait runs from the current time.
+//
+// With VerifyMergedPrevSeals the builder is also asked when the core holds a
+// request that the node did not propose in this round. The block of the log
+// may have been built by a run without the option, whose assembly did not
+// check the previous seals. The new block takes its place before the core
+// takes it into the next round.
 func (r *Runner) restoreBuild(build *consensus.RequestBuild) {
 	if build == nil || r.Halted() != nil {
 		return
 	}
 	v := r.core.Vars()
 	if v == nil || build.Height.Cmp(v.View.Sequence) != 0 || v.State != consensus.AcceptRequest ||
-		v.PendingRequest != nil || v.Preprepare != nil && v.Preprepare.Round.Cmp(v.View.Round) >= 0 || v.LockedBlock != nil ||
+		v.Preprepare != nil && v.Preprepare.Round.Cmp(v.View.Round) >= 0 || v.LockedBlock != nil ||
 		!v.View.Round.IsZero() && v.PreprepareSent.Cmp(v.View.Round) >= 0 {
+		return
+	}
+	// The proposer of round 0 proposes its request at once.
+	proposed := v.View.Round.IsZero() && v.Proposer == r.cfg.Core.Self
+	if v.PendingRequest != nil && (proposed || !r.cfg.Core.Improvements.Has(consensus.VerifyMergedPrevSeals)) {
 		return
 	}
 	r.requestBuild(*build, nil)
