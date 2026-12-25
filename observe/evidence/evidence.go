@@ -54,7 +54,8 @@ type Store struct {
 	opts Options
 
 	mu   sync.Mutex
-	next int // number of the next rotated file
+	file fsys.LineFile // the current file
+	next int           // number of the next rotated file
 }
 
 // Open opens the store in dir, creating it, and removes the rotated files
@@ -72,7 +73,7 @@ func Open(f fsys.FS, dir string, o Options) (*Store, error) {
 	if err := f.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{fs: f, dir: dir, opts: o}
+	s := &Store{fs: f, dir: dir, opts: o, file: fsys.LineFile{FS: f, Dir: dir, Name: path.Join(dir, current)}}
 	names, err := s.rotated()
 	if err != nil {
 		return nil, err
@@ -110,9 +111,8 @@ func (s *Store) Add(r Record) error {
 	line = append(line, '\n')
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	name := path.Join(s.dir, current)
-	if size, err := s.fs.Size(name); err == nil && size > 0 && size+int64(len(line)) > s.opts.MaxFileBytes {
-		if err := s.fs.Rename(name, path.Join(s.dir, fmt.Sprintf(prefix+"%08d.jsonl", s.next))); err != nil {
+	if size, err := s.fs.Size(s.file.Name); err == nil && size > 0 && size+int64(len(line)) > s.opts.MaxFileBytes {
+		if err := s.fs.Rename(s.file.Name, path.Join(s.dir, fmt.Sprintf(prefix+"%08d.jsonl", s.next))); err != nil {
 			return err
 		}
 		s.next++
@@ -120,7 +120,7 @@ func (s *Store) Add(r Record) error {
 			return err
 		}
 	}
-	return fsys.AppendFileSync(s.fs, s.dir, name, line, 0o600)
+	return s.file.Append(line)
 }
 
 // prune removes the rotated files whose newest record is past the age
