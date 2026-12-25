@@ -81,7 +81,7 @@ const t0 = 1_700_000_000
 // builder makes a valid chain: genesis validators 0..3, epoch length 4,
 // block 4 records validators [3, 1, 0, 2] of candidates 0..3.
 type builder struct {
-	t     *testing.T
+	t     testing.TB
 	acc   []account
 	cfg   *types.Config
 	chain *memChain
@@ -89,11 +89,15 @@ type builder struct {
 	tip   *uint256.Int
 }
 
-func newBuilder(t *testing.T) *builder {
-	acc := accounts(t, 6)
+func newBuilder(t *testing.T) *builder { return newBuilderOf(t, 6, 4) }
+
+// newBuilderOf is newBuilder with n accounts, the first validators of which
+// are the genesis validators.
+func newBuilderOf(t testing.TB, n, validators int) *builder {
+	acc := accounts(t, n)
 	pol := uint64(0)
 	init := types.GenesisInit{}
-	for _, a := range acc[:4] {
+	for _, a := range acc[:validators] {
 		init.Validators = append(init.Validators, a.addr)
 		init.BLSPublicKeys = append(init.BLSPublicKeys, a.bls.PublicKey().Bytes())
 	}
