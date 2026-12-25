@@ -48,6 +48,13 @@ type Application interface {
 	// head (context K). It is idempotent: a block that is already the head
 	// returns AlreadyHead. The application writes block, receipts, state
 	// and head atomically, since ctx may be cancelled.
+	//
+	// When the import finds a fault in the block, the application records it
+	// (IsBadBlock) on every path, also for a block this node built and
+	// writes without executing it again. The core releases its lock on a
+	// recorded block. A proposer without the record stays locked on a block
+	// that the other nodes refuse, and with F other nodes offline no round
+	// decides another one.
 	FinalizeBlock(ctx context.Context, req FinalizeRequest) (FinalizeResponse, error)
 }
 

@@ -158,6 +158,10 @@ type FailedImport struct {
 	Height   uint64
 	Proposer types.Address
 	Delay    time.Duration
+	// NoRecordAtProposer: the first import at the proposer, which writes the
+	// block it built without executing it again, fails without a record of a
+	// bad block.
+	NoRecordAtProposer bool
 }
 
 // SlowImport is the import time of the block of Height at Node (every
