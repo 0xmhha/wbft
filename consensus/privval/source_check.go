@@ -80,6 +80,9 @@ type sourceLifetimeKey struct {
 // mutex-ordered prefix. It never calls a signer or the runtime state transition
 // helpers. Initial logical state and identity are conditional input witnesses;
 // the atomic-write return does not establish physical filesystem durability.
+// The rules are those of this version: records of an earlier version, which
+// could sign a new vote in a round that it had left, can be reported as
+// inconsistent although nobody changed them.
 func CheckSources(sources []Source, limits SourceLimits) (SourceCheck, error) {
 	report := SourceCheck{Status: "unavailable", Scope: "signer_public_state_on_initial_witness", PhysicalStatus: "unavailable"}
 	unavailable := func(reason string) (SourceCheck, error) {
@@ -445,8 +448,16 @@ func independentSourceTransition(before publicState, s Source) (publicState, str
 				}
 			}
 		}
-	} else if index >= 0 {
-		return next, "double_sign", false, nil
+	} else {
+		if index >= 0 {
+			return next, "double_sign", false, nil
+		}
+		for _, r := range before.Records {
+			later := r.Code == uint64(codec.CodeCommit) || r.Code == uint64(codec.CodeRoundChange)
+			if later && r.Seq.Cmp(seq) == 0 && r.Round.Cmp(round) > 0 {
+				return next, "double_sign", false, nil
+			}
+		}
 	}
 	if s.Result == "unproven" && sourceUnsettled(before) {
 		return next, "unproven", false, nil

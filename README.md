@@ -1298,10 +1298,10 @@ Known limit: with `bind_prior_head`, `RoundChangeRetry` or `NextHeight` the
 replay leaves out no step. When the cut step is among the records from before
 the block, such a node refuses to start. When it comes later, the node starts
 from the records from before the block only, and without a lock that a later
-run got. The sign state still refuses a second vote for a view. It also
-refuses a ROUND-CHANGE of the height without that lock, so the validator does
-not help to change the round until it gets a newer lock or the height ends.
-The height can stop only if the validators without it are no quorum.
+run got. The next section describes what the sign state refuses then. The
+validator does not help to change the round until it gets a newer lock or the
+height ends. The height can stop only if the validators without it are no
+quorum.
 
 For this the log keeps the current height and the one before it, however often
 the core or the process started within them. When a height ends, the node
@@ -1330,6 +1330,58 @@ Some nodes cannot follow these steps:
 A reader that checks records against an earlier copy of the event schema
 rejects a `NODE_START` record with `app_behind`. It needs the schema that has
 the field.
+
+### Starting without the state of the core
+
+A core restores its round and its lock from the write-ahead log. It starts at
+round 0 of the height without them when the log is missing or damaged, or when
+the replay stops, for example because an option changed that the log depends
+on. `ENGINE_START` then has a replay that is not complete. The sign state still
+restricts what such a validator signs at the height:
+
+- A vote for a view that it has signed is only repeated.
+- A new PRE-PREPARE, PREPARE or COMMIT is refused in a round below its highest
+  COMMIT or ROUND-CHANGE. Without this rule, validators that lost their state
+  could decide a block in round 0 although another node has stored the block of
+  a later round, without any faulty validator.
+- A ROUND-CHANGE without the lock is refused after a COMMIT, except when the
+  bad-block rule released the block.
+
+Every refusal is a HEALTH record `privval_refusal`, and the error of the signer
+is `privval.ErrDoubleSign`.
+
+The rules can cost time. The validator votes again when its core is back in the
+round that it had reached. When all validators lose their log in the same
+round, the height takes about as long as it took to get there. In the simulator
+with four validators and no limit for the round timeout this was 14 seconds
+after round 3 and 8.5 minutes after round 8, instead of 0.1 seconds with the
+log. When too many validators signed a COMMIT and lost their lock, the height
+stands still until a node that stored its block is back. So keep the log
+together with the sign state, and do not change such an option while a height
+takes longer than usual.
+
+Without `cancel_stale_retries` a validator that lost nothing can meet the
+second rule. It waits in a later round of a height, and its retry timer expires
+just before it gets the block from another node. It then enters the new height
+in round 0 and sends a ROUND-CHANGE for that later round, so it votes at the new
+height from that round on. If the others need its vote, the height waits. F+1
+such ROUND-CHANGEs take the others to the round at once, but only when it is at
+most ten rounds ahead: a ROUND-CHANGE for a higher round is dropped and not
+sent again. In the simulator, three of four validators got a block in the same
+round while such a retry was queued. After round 10 the next height took 2
+seconds. After round 11 it took 68 minutes, or 96 seconds with a limit of 10
+seconds for the round timeout. With the option it took 2 seconds. With one such
+validator and another one away, the wait grows with the round: 62 seconds after
+round 5 and 34 minutes after round 10, without the limit.
+
+A program that drives the core with its own runner needs `reset_height_state`
+as well if its `Env.Head` can be ahead of the last `NewHead` input: a round
+timeout or F+1 ROUND-CHANGEs of the last height then have the same effect. The
+runner of this module changes the head only with that input.
+
+`privval.CheckSources` applies the rules of its own version. It can report the
+records of an earlier version as inconsistent although nobody changed them: a
+validator of that version could vote in a round that it had left.
 
 ### Sign state with missing votes
 

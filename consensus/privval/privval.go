@@ -350,7 +350,9 @@ func preparedRank(a, b *types.Round) int {
 //   - below the highest recorded height only the re-signing of the same
 //     payload is allowed;
 //   - PRE-PREPARE, PREPARE and COMMIT: the same payload returns the stored
-//     signature, a different one is refused;
+//     signature, a different one is refused; a new one is refused in a round
+//     that the validator has left, which is a round below its highest COMMIT
+//     or below its highest ROUND-CHANGE of the sequence;
 //   - ROUND-CHANGE: the same payload returns the stored signature; a
 //     different one is signed and replaces the stored one when its prepared
 //     round is not below the stored one, and refused otherwise; after a
@@ -433,6 +435,8 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 		}
 	} else if old != nil {
 		return VoteSignature{}, sourceRef, fmt.Errorf("%w: code %d at view (%s, %s)", ErrDoubleSign, m.Code, seq, round)
+	} else if reached, ok := st.reached(seq); ok && round.Cmp(reached) < 0 {
+		return VoteSignature{}, sourceRef, fmt.Errorf("%w: code %d at view (%s, %s) below the signed round %s", ErrDoubleSign, m.Code, seq, round, reached)
 	}
 	next := st.clone()
 	if unsettled && !next.prove(seq, proof) {
@@ -507,6 +511,20 @@ func (st *state) find(code codec.Code, seq types.Height, round types.Round) *rec
 		}
 	}
 	return nil
+}
+
+// reached returns the highest round of a COMMIT or ROUND-CHANGE at seq. A core
+// signs no other vote below it. One that starts again without its former state
+// is at round 0 and would: a COMMIT there can decide a second block next to the
+// one of the later COMMIT, or of a round that the ROUND-CHANGE justifies.
+func (st *state) reached(seq types.Height) (reached types.Round, ok bool) {
+	for i := range st.records {
+		r := &st.records[i]
+		if (r.code == codec.CodeCommit || r.code == codec.CodeRoundChange) && r.seq.Cmp(seq) == 0 && (!ok || r.round.Cmp(reached) > 0) {
+			reached, ok = r.round, true
+		}
+	}
+	return reached, ok
 }
 
 func (st *state) put(r record) {
