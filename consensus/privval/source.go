@@ -91,6 +91,7 @@ func NewKeySignerWithOptions(opt Options, secret []byte, stateFile string) (*Fil
 	if err != nil {
 		return nil, err
 	}
+	s.guard = opt.Guard
 	s.initializeSource(opt.Sources)
 	return s, nil
 }
@@ -208,6 +209,8 @@ func (s *FileSigner) finishSourceLocked(r *Source, sig VoteSignature, err error)
 	switch {
 	case err == nil:
 		r.Result = "ok"
+	case errors.Is(err, ErrUnproven): // before ErrBelowSignFloor, which it also is
+		r.Result = "unproven"
 	case errors.Is(err, ErrBelowSignFloor):
 		r.Result = "below_floor"
 	case errors.Is(err, ErrDoubleSign):

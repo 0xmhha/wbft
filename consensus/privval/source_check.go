@@ -48,7 +48,7 @@ func ValidateSource(s Source) error {
 		return ErrSource
 	}
 	switch s.Result {
-	case "ok", "below_floor", "double_sign", "state_not_empty", "persist_error", "other_error":
+	case "ok", "below_floor", "unproven", "double_sign", "state_not_empty", "persist_error", "other_error":
 	default:
 		return ErrSource
 	}
@@ -316,7 +316,40 @@ func sourceFlag(b bool) uint64 {
 	return 0
 }
 
-func independentSourceTransition(before fileState, s Source) (fileState, string, bool, error) {
+// sourceUnsettled reports a state that a former process of the key may have
+// signed above: without a signature, or with a kept start.
+func sourceUnsettled(st publicState) bool { return st.HasHighest == 0 || st.start != nil }
+
+// sourceProof takes the floor and the kept start from the state got that a vote
+// at seq wrote over an unsettled state. A source does not hold the answer of the
+// guard, so each of its three results is accepted: a proof removes both; a free
+// height leaves a floor one or two heights below the vote, not lower than before,
+// with a start that is not later than before; and a signer without a guard
+// changes neither.
+func sourceProof(before, got publicState, seq *big.Int) (hasFloor uint64, floor *big.Int, start *uint64, ok bool) {
+	switch {
+	case got.HasFloor == 0 && got.start == nil:
+		return 0, new(big.Int), nil, true
+	case got.HasFloor == before.HasFloor && got.Floor.Cmp(before.Floor) == 0 && sameStart(got.start, before.start):
+		return got.HasFloor, got.Floor, got.start, true
+	case got.HasFloor == 0 || got.start == nil || before.start != nil && *got.start > *before.start:
+		return 0, nil, nil, false
+	}
+	gap := new(big.Int).Sub(seq, got.Floor)
+	if gap.Sign() <= 0 || gap.Cmp(big.NewInt(2)) > 0 || before.HasFloor == 1 && got.Floor.Cmp(before.Floor) < 0 {
+		return 0, nil, nil, false
+	}
+	return 1, got.Floor, got.start, true
+}
+
+func sameStart(a, b *uint64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func independentSourceTransition(before publicState, s Source) (publicState, string, bool, error) {
 	next := before
 	next.Records = slices.Clone(before.Records)
 	next.Commits = slices.Clone(before.Commits)
@@ -324,7 +357,7 @@ func independentSourceTransition(before fileState, s Source) (fileState, string,
 		if len(s.Request)+len(s.SealData)+len(s.Signature)+len(s.Seal) > 0 || s.Reused != 0 || s.BadBlockReleased != 0 || s.RequestCode != 0 {
 			return next, "", false, ErrSource
 		}
-		if before.HasHighest == 1 {
+		if before.HasHighest == 1 && (s.Action == "init_floor" || !sourceUnsettled(before)) {
 			return next, "state_not_empty", false, nil
 		}
 		if s.Action == "init_floor" {
@@ -337,7 +370,7 @@ func independentSourceTransition(before fileState, s Source) (fileState, string,
 			if s.Floor != "" {
 				return next, "", false, ErrSource
 			}
-			next.HasFloor, next.Floor = 0, new(big.Int)
+			next.HasFloor, next.Floor, next.start = 0, new(big.Int), nil
 		}
 		return next, "ok", false, nil
 	}
@@ -415,6 +448,9 @@ func independentSourceTransition(before fileState, s Source) (fileState, string,
 	} else if index >= 0 {
 		return next, "double_sign", false, nil
 	}
+	if s.Result == "unproven" && sourceUnsettled(before) {
+		return next, "unproven", false, nil
+	}
 	if s.Result == "ok" {
 		if ecdsa.CheckSigner(payload, s.Signature, s.Address) != nil || !bytes.Equal(s.Seal, m.Seal) {
 			return next, "", false, ErrSource
@@ -423,11 +459,19 @@ func independentSourceTransition(before fileState, s Source) (fileState, string,
 	// A failed write returns no signature. The attempted public state still
 	// contains the original generated signature, which is verified separately.
 	signature, seal := s.Signature, s.Seal
-	if s.WriteResult == "failed" {
-		attempted, e := decodeSourceState(s, s.Write, ^uint64(0))
-		if e != nil {
-			return next, "", false, e
+	var attempted publicState
+	if s.WriteAttempted == 1 && (s.WriteResult == "failed" || sourceUnsettled(before)) {
+		if attempted, err = decodeSourceState(s, s.Write, ^uint64(0)); err != nil {
+			return next, "", false, err
 		}
+	}
+	if s.WriteAttempted == 1 && sourceUnsettled(before) {
+		var ok bool
+		if next.HasFloor, next.Floor, next.start, ok = sourceProof(before, attempted, seq); !ok {
+			return next, "", false, ErrSource
+		}
+	}
+	if s.WriteResult == "failed" {
 		found := false
 		for _, r := range attempted.Records {
 			if r.Code == uint64(m.Code) && r.Seq.Cmp(seq) == 0 && r.Round.Cmp(round) == 0 && r.Payload == hash {

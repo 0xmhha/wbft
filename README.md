@@ -64,8 +64,9 @@ simulation)** covers:
   appends and repair of a damaged tail.
 - `consensus/privval`: the signer on a go-stablenet node key file (the BLS key is
   derived from it), per-kind sign rules that refuse a second value for a
-  view across restarts, and the sign floor for a node that takes over a key
-  without its sign record.
+  view across restarts, the sign floor for a node that takes over a key
+  without its sign record, and an optional guard for a sign state that may
+  miss votes of its key (see "Sign state with missing votes").
 - `consensus/runner`: the consensus goroutine, bounded per-peer receive
   queues with receive-check workers and a slot table, the timer scheduler
   with generations, signing and logging of own messages, the commit
@@ -1322,6 +1323,46 @@ Some nodes cannot follow these steps:
 A reader that checks records against an earlier copy of the event schema
 rejects a `NODE_START` record with `app_behind`. It needs the schema that has
 the field.
+
+### Sign state with missing votes
+
+A sign state protects a key only when it holds the votes of that key. A
+process that starts without the file of a former process with the same key
+does not know at which heights that process signed. `privval.Options.Guard`
+takes a `privval.VoteGuard` for this case. The node does not set one yet.
+
+With a guard, a state without a signature is unsettled: the signer signs only
+what the guard proves from the chain. It refuses every other vote with
+`privval.ErrUnproven`, which is also a `privval.ErrBelowSignFloor`, and writes
+nothing. The guard gives one of two proofs:
+
+- No former process signed at the height or above. The signer signs, and the
+  state is settled: it is never restricted again, and the guard is not called
+  again.
+- The height is one of the first heights of the validator's membership, at
+  which every validator may sign. The signer signs and the state stays
+  unsettled. The same write raises the sign floor to the height below the
+  membership and keeps the start of the process.
+
+A later process counts from the kept start when it is earlier than its own,
+because everything that the key signed after it is in the file. A state with a
+signature and without a kept start is settled, so files of versions without a
+guard are read as before. `ClearSignFloor` also removes the floor and the kept
+start of an unsettled state with a signature, which settles it without a proof.
+
+**Downgrade.** The file has format 3 as long as it has a kept start, and its
+former format again once the state is settled. A version without the guard does
+not start with format 3 and signs nothing. Its error is `privval: sign state
+file has an unknown format: 3`, without the number for a chain-bound state.
+Start the newer version again with the same file. Go back only after the state
+is settled. Do not remove or replace the file: the validator would forget the
+votes it holds and could sign a second block at the same height.
+
+`privval.CheckSources` accepts observations of a guarded signer, with the
+result `unproven` for its refusals. Versions without the guard refuse journals
+with this result or with a state of format 3. An observation does not hold the
+answer of the guard, so the check shows that a state changed as one of the
+answers allows, not that the answer was right.
 
 ### Epoch information before voting
 
