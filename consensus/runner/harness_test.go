@@ -364,7 +364,9 @@ type tnode struct {
 	walOptions     wal.Options
 	logger         *slog.Logger
 	// noJournal boots the runner without a message journal.
-	noJournal                 bool
+	noJournal bool
+	// noReplay boots the runner with ReplayWAL off.
+	noReplay                  bool
 	receiveCache              *transport.ReceiveLedgerOptions
 	nextHeight                *NextHeightLimits
 	receiveFailureCache       *transport.ReceiveFailureOptions
@@ -473,7 +475,7 @@ func (n *tnode) tryBoot() error {
 	if n.noJournal {
 		d.Journal = nil
 	}
-	r, err := New(Config{Core: n.opts, ReplayWAL: true, Manual: true, NextHeight: n.nextHeight, ReceiveCache: n.receiveCache, ReceiveFailureCache: n.receiveFailureCache}, d)
+	r, err := New(Config{Core: n.opts, ReplayWAL: !n.noReplay, Manual: true, NextHeight: n.nextHeight, ReceiveCache: n.receiveCache, ReceiveFailureCache: n.receiveFailureCache}, d)
 	if err != nil {
 		t.Fatal(err)
 	}

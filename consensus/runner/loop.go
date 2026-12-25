@@ -395,6 +395,20 @@ func (r *Runner) noteHeight(height types.Height, pos wal.Position) {
 	r.heights = append(r.heights, heightStart{height, pos})
 }
 
+// noteHeights notes the heights that the log holds, so that pruneWAL also
+// counts those before this process, whether the start replays the log or not.
+// A boundary record that cannot be read does not hide the ones behind it.
+func (r *Runner) noteHeights(recs []wal.Record, positions []wal.Position) {
+	for i, rec := range recs {
+		if rec.Kind != walEndHeight && rec.Kind != walRunStart {
+			continue
+		}
+		if b, _, err := decodeRunnerBoundary(rec); err == nil && (rec.Kind == walEndHeight || !b.Replayed) {
+			r.noteHeight(b.From, positions[i])
+		}
+	}
+}
+
 // pruneWAL removes the segments a replay of the last KeepHeights heights,
 // the last of which is height, does not need. It counts heights, not
 // records: a core that starts again within a height continues its records,

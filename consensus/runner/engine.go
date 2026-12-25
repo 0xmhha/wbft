@@ -44,12 +44,13 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 	}
 	if r.d.WAL != nil {
 		fs, dir := r.d.WAL.FS()
-		records, _, _ := wal.ReadAll(fs, dir)
+		records, positions, _ := wal.ReadAll(fs, dir)
 		for _, record := range records {
 			if record.Format == validatorStartFormat || record.Format == roundChangeDomainFormat {
 				return errValidatorHistoryProfile
 			}
 		}
+		r.noteHeights(records, positions)
 	}
 
 	// Disabling replay must not silently discard an opt-in WAL profile.
@@ -341,8 +342,6 @@ func (r *Runner) planReplay(from types.Height) (*replayPlan, error) {
 		if rec.Kind != walEndHeight && x.Replayed {
 			continue
 		}
-		// pruneWAL also counts the heights before this process.
-		r.noteHeight(x.From, positions[i])
 		if x.From.Cmp(from) == 0 {
 			start, b = i, x
 		}
