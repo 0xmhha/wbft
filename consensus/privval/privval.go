@@ -303,11 +303,12 @@ func (s *FileSigner) ClearSignFloor() (sourceErr error) {
 	return s.commit(next)
 }
 
-// SignFloor returns the floor and true if one is set.
+// SignFloor returns the floor and true if one is set. It does not report the
+// floor of an unsettled state with a signature, which is below that signature.
 func (s *FileSigner) SignFloor() (types.Height, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.st.floor == nil {
+	if s.st.floor == nil || s.st.start != nil {
 		return types.Height{}, false
 	}
 	return *s.st.floor, true
@@ -399,10 +400,15 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 		sourceRef = sourceRec.Ref
 		s.sourceVoteRequest(sourceRec, &c, req)
 	}
+	unsettled := s.guard != nil && !s.st.isSettled()
 	defer func() {
 		s.finishSourceLocked(sourceRec, sourceSig, sourceErr)
+		settled := unsettled && s.st.isSettled()
 		s.mu.Unlock()
 		s.publishSource(sourceRec)
+		if settled {
+			s.guard.Settled(seq)
+		}
 	}()
 	st := &s.st
 	if st.floor != nil && seq.Cmp(*st.floor) <= 0 {
@@ -429,7 +435,7 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 		return VoteSignature{}, sourceRef, fmt.Errorf("%w: code %d at view (%s, %s)", ErrDoubleSign, m.Code, seq, round)
 	}
 	next := st.clone()
-	if s.guard != nil && !st.isSettled() && !next.prove(seq, proof) {
+	if unsettled && !next.prove(seq, proof) {
 		return VoteSignature{}, sourceRef, ErrUnproven
 	}
 	sig, err := ecdsa.Sign(ph, s.key)

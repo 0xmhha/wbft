@@ -58,10 +58,14 @@ type Config struct {
 	// header-only verification (import and synchronisation) refuses a header
 	// at that number with another hash. Nil checks nothing.
 	Checkpoint *types.Checkpoint
-	// TakeoverGuard sets the sign floor at head + 1 when the sign state is
-	// empty and the head is above genesis, so that a node that takes over
-	// a key without its sign record signs nothing at that height
-	// (privval.takeover_guard).
+	// TakeoverGuard protects a key whose sign record is missing
+	// (privval.takeover_guard). When the sign state is empty and the head is
+	// above genesis, the node sets the sign floor at head + 1 and signs nothing
+	// at that height. Until the state holds a signature that the chain proves
+	// to be a new one, the node signs only at the first two heights of its
+	// membership and above blocks from after its start (internal/signguard).
+	// False signs without that proof and clears a floor that no signature
+	// followed.
 	TakeoverGuard bool
 	// RunID names this run in the event records; empty derives one from the
 	// start time.

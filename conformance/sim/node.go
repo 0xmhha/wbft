@@ -18,6 +18,7 @@ import (
 	"github.com/0xmhha/wbft/internal/buildmeta"
 	"github.com/0xmhha/wbft/internal/faultpoint"
 	"github.com/0xmhha/wbft/internal/fsys"
+	"github.com/0xmhha/wbft/internal/signguard"
 	"github.com/0xmhha/wbft/observe/event"
 	"github.com/0xmhha/wbft/observe/journal"
 	"github.com/0xmhha/wbft/observe/logcat"
@@ -212,11 +213,16 @@ func (n *node) start() {
 		}
 	}
 	fh := faultpoint.Handler(n.faults)
+	signerOptions := privval.Options{FS: n.fs, Faults: fh}
+	if n.spec.TakeoverGuard {
+		signerOptions.Guard = signguard.New(signguard.Options{Self: n.v.address, Config: n.cfg, Header: n.app.chain.HeaderByNumber,
+			ValidatorsAt: n.app.ValidatorsAt, Now: n.clock.Now, Mono: n.clock.Mono})
+	}
 	var signer *privval.FileSigner
 	if signState != nil {
-		signer, err = signState.OpenKeySigner(n.v.ECDSA, fh, nil)
+		signer, err = signState.OpenKeySignerWithOptions(signerOptions, n.v.ECDSA)
 	} else {
-		signer, err = privval.NewKeySigner(n.fs, fh, n.v.ECDSA, privvalDir+"/state")
+		signer, err = privval.NewKeySignerWithOptions(signerOptions, n.v.ECDSA, privvalDir+"/state")
 	}
 	if err != nil {
 		// A damaged sign state refuses the start.

@@ -25,6 +25,16 @@ type tableGuard struct {
 	calls int
 	kept  *int64 // of the last call
 	hook  func()
+	done  []uint64 // heights of the Settled calls
+}
+
+func (g *tableGuard) Settled(n types.Height) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.done = append(g.done, n.Big().Uint64())
+	if g.hook != nil {
+		g.hook()
+	}
 }
 
 const guardMargin = 10
@@ -128,10 +138,14 @@ func stateFile(t *testing.T, store fsys.FS) []byte {
 func expectState(t *testing.T, s *FileSigner, settled bool, floor, start int, what string) {
 	t.Helper()
 	f, k := -1, -1
-	if h, ok := s.SignFloor(); ok {
-		f = int(h.Big().Int64())
-	}
+	_, reported := s.SignFloor()
 	s.mu.Lock()
+	if s.st.floor != nil {
+		f = int(s.st.floor.Big().Int64())
+	}
+	if reported != (s.st.floor != nil && s.st.start == nil) {
+		t.Fatalf("%s: floor reported %v", what, reported)
+	}
 	if s.st.start != nil {
 		k = int(*s.st.start)
 	}
@@ -288,6 +302,44 @@ func TestGuardNegativeStart(t *testing.T) {
 type fixedGuard VoteProof
 
 func (g fixedGuard) ProveVote(types.Height, *int64) VoteProof { return VoteProof(g) }
+func (g fixedGuard) Settled(types.Height)                     {}
+
+// The guard hears once, after the write and without the lock of the signer,
+// that the state is settled.
+func TestGuardHearsSettled(t *testing.T) {
+	eachOpener(t, func(t *testing.T, open func(fsys.FS, VoteGuard) *FileSigner) {
+		store := &failingFS{FS: fsys.NewMem()}
+		g := oldChain(1000)
+		g.time = func(n uint64) uint64 {
+			if n < 2 {
+				return n
+			}
+			return 2000 + n
+		}
+		s := open(store, g)
+		g.hook = func() { _ = s.Empty() }
+		sign(t, s, prepare(1))
+		sign(t, s, prepare(2))
+		if len(g.done) != 0 {
+			t.Fatal("settled at", g.done)
+		}
+		store.down = true
+		if _, err := s.SignVote(prepare(3)); err == nil || len(g.done) != 0 {
+			t.Fatal(err, g.done)
+		}
+		store.down = false
+		sign(t, s, prepare(4))
+		sign(t, s, prepare(5))
+		if len(g.done) != 1 || g.done[0] != 4 {
+			t.Fatal("settled at", g.done)
+		}
+		again := oldChain(1000)
+		sign(t, open(store, again), prepare(6))
+		if len(again.done) != 0 {
+			t.Fatal("a settled state was reported again")
+		}
+	})
+}
 
 // The key leaves the set after its first membership (1 to 9) without a settled
 // vote and comes back at 21. The kept start of the first membership stays when
