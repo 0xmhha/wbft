@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,7 +144,7 @@ func TestSchedulerSourceRejectsChangingJournal(t *testing.T) {
 }
 
 func TestSchedulerSourceRejectsInvalidTimeoutMetadata(t *testing.T) {
-	for _, name := range []string{"unknown action", "unknown source", "missing timeout", "invalid timeout", "cancel timeout", "invalid kind"} {
+	for _, name := range []string{"unknown action", "unknown source", "missing timeout", "invalid timeout", "cancel timeout", "invalid kind", "invalid timeout kind"} {
 		t.Run(name, func(t *testing.T) {
 			b := &journal.TimerRec{Action: "cancel", Source: "core"}
 			switch name {
@@ -159,11 +160,41 @@ func TestSchedulerSourceRejectsInvalidTimeoutMetadata(t *testing.T) {
 			case "cancel timeout":
 				b.Input = []byte{1}
 			case "invalid kind":
-				b.Kinds = []uint64{3}
+				b.Kinds = []uint64{uint64(consensus.ValidatorStartTimer) + 1}
+			case "invalid timeout kind":
+				b.Action = "arm"
+				input, err := inputlog.Encode(consensus.Timeout{Kind: consensus.ValidatorStartTimer + 1, Gen: 1, View: types.View{Sequence: types.HeightFromUint64(10)}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				b.Input = input
 			}
 			if _, err := timerMetadata(b); err == nil {
 				t.Fatal("invalid scheduler source accepted")
 			}
 		})
+	}
+}
+
+// TestSchedulerSourceNamesEveryTimer: a core with optional timers cancels them
+// together with the others, so each of its scheduler records names them.
+func TestSchedulerSourceNamesEveryTimer(t *testing.T) {
+	kinds := consensus.TimerKinds(consensus.KnownImprovements())
+	cancel := &journal.TimerRec{Action: "cancel", Source: "core"}
+	var want []string
+	for _, kind := range kinds {
+		cancel.Kinds, want = append(cancel.Kinds, uint64(kind)), append(want, kind.String())
+		input, err := inputlog.Encode(consensus.Timeout{Kind: kind, Gen: 1, View: types.View{Sequence: types.HeightFromUint64(10)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		arm, err := timerMetadata(&journal.TimerRec{Action: "arm", Source: "core", Input: input})
+		if err != nil || arm["timer"] != kind.String() {
+			t.Errorf("arm of %s: %v %v", kind, arm, err)
+		}
+	}
+	got, err := timerMetadata(cancel)
+	if err != nil || !slices.Equal(got["cancel_kinds"].([]string), want) {
+		t.Errorf("cancellation of %v: %v %v", want, got, err)
 	}
 }

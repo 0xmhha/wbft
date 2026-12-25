@@ -118,6 +118,9 @@ func (w *r01Writer) schedulerRecord(rec journal.Record, pos wal.Position) error 
 	return w.write(r)
 }
 
+// timerKinds are the timers that the core can start, by number.
+var timerKinds = consensus.TimerKinds(consensus.KnownImprovements())
+
 func timerMetadata(b *journal.TimerRec) (map[string]any, error) {
 	if !slices.Contains([]string{"core", "restore", "lifecycle", "dequeue"}, b.Source) || !slices.Contains([]string{"arm", "replace", "cancelled", "queued", "pop", "cancel", "clear"}, b.Action) {
 		return nil, fmt.Errorf("unsupported scheduler operation")
@@ -132,7 +135,7 @@ func timerMetadata(b *journal.TimerRec) (map[string]any, error) {
 	number := func(n uint64) string { return strconv.FormatUint(n, 10) }
 	kinds := []string{}
 	for _, k := range b.Kinds {
-		if k > uint64(consensus.FutureTimer) {
+		if k >= uint64(len(timerKinds)) {
 			return nil, fmt.Errorf("invalid scheduler cancellation kind")
 		}
 		kinds = append(kinds, consensus.TimerKind(k).String())
@@ -146,7 +149,7 @@ func timerMetadata(b *journal.TimerRec) (map[string]any, error) {
 		return nil, fmt.Errorf("invalid scheduler timeout: %w", err)
 	}
 	tm, ok := x.(consensus.Timeout)
-	if !ok || tm.Kind > consensus.FutureTimer {
+	if !ok || !slices.Contains(timerKinds, tm.Kind) {
 		return nil, fmt.Errorf("invalid scheduler timeout kind")
 	}
 	sum := sha256.Sum256(b.Input)
