@@ -82,6 +82,38 @@ var otherSettings = map[string]string{
 	"NextHeight":       "no recommended limits exist",
 }
 
+// withoutEffect are the behaviours of the improved profile that changed no run
+// when they were measured: the scenarios of the profiles with four seeds each,
+// one behaviour enabled at a time, compared with the default node by events,
+// chain, decided rounds and simulated time. A passed profile only shows that
+// these do no harm in the scenarios, not that they work. Measure again and
+// change withoutEffectMeasured when the scenarios or the behaviours change.
+var withoutEffect = []consensus.Improvement{
+	consensus.ResetHeightState,
+	consensus.FollowHigherRoundChanges,
+	consensus.ResumeRoundProposals,
+	consensus.ValidateRoundProposals,
+	consensus.CapInitialRoundTimeout,
+	consensus.UseFutureTimeAllowance,
+	consensus.LimitFutureProposalWait,
+	consensus.KeepStoppedPeers,
+	consensus.VerifyMergedPrevSeals,
+	consensus.CheckEpochInfoPresence,
+	consensus.AdvanceOnCommitHeaderFailure,
+	consensus.DisconnectInvalidSigners,
+}
+
+const withoutEffectMeasured = "2026-12-25 at commit 35f8441"
+
+// enabledWithoutEffect names withoutEffect for the summary of a run.
+func enabledWithoutEffect() string {
+	var names []string
+	for _, i := range withoutEffect {
+		names = append(names, i.String())
+	}
+	return fmt.Sprintf("enabled, no effect observed in 40 runs (%s, each option alone): %s", withoutEffectMeasured, strings.Join(names, ", "))
+}
+
 // notCovered names every option and setting that no profile runs, so that the
 // result of a run is not taken as a result about them.
 func notCovered() string {
@@ -289,8 +321,8 @@ func TestProfiles(t *testing.T) {
 		})
 		summary = append(summary, p.name+": "+result)
 	}
-	t.Logf("summary, seeds %d to %d of each scenario:\n%s\noptions of improved: %s\nnot covered: %s\nscenarios not covered: %s",
-		first, first+int64(n)-1, strings.Join(summary, "\n"), strings.Join(improvedSet().Names(), ", "), notCovered(), strings.Join(adversaryTemplates, ", "))
+	t.Logf("summary, seeds %d to %d of each scenario:\n%s\noptions of improved: %s\n%s\nnot covered: %s\nscenarios not covered: %s",
+		first, first+int64(n)-1, strings.Join(summary, "\n"), strings.Join(improvedSet().Names(), ", "), enabledWithoutEffect(), notCovered(), strings.Join(adversaryTemplates, ", "))
 	if t.Failed() {
 		t.Log("to find the behaviour behind a failed seed, repeat it with the first two groups of improvedOptions, then with halves of the list")
 	}
@@ -325,6 +357,12 @@ func TestProfileOptions(t *testing.T) {
 	for i := range excludedOptions {
 		if improvedSet().Has(i) {
 			t.Errorf("%s is excluded but in the improved set or a node default", i)
+		}
+	}
+
+	for k, i := range withoutEffect {
+		if !slices.Contains(improvedOptions, i) || slices.Contains(withoutEffect[:k], i) {
+			t.Errorf("%s in withoutEffect is not an improved option or is there twice", i)
 		}
 	}
 
