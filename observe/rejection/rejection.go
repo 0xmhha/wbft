@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"math/big"
-	"os"
 	"path"
 	"sync"
 	"time"
@@ -85,20 +84,11 @@ func (s *Store) Add(r Record) error {
 		}
 		s.n = 0
 	}
-	f, err := s.fs.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
+	if err := fsys.AppendFileSync(s.fs, s.dir, name, line, 0o600); err != nil {
 		return err
 	}
 	s.n++
-	return f.Close()
+	return nil
 }
 
 func (s *Store) read(name string) ([]Record, error) {
