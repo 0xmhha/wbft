@@ -393,7 +393,7 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 		return VoteSignature{}, sourceRef, err
 	}
 	ph := keccak.Sum256(payload)
-	seq, round := m.View.Sequence, m.View.Round
+	seq := m.View.Sequence
 	proof := s.askGuard(seq)
 
 	s.mu.Lock()
@@ -416,27 +416,12 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 	if st.floor != nil && seq.Cmp(*st.floor) <= 0 {
 		return VoteSignature{}, sourceRef, ErrBelowSignFloor
 	}
-	old := st.find(m.Code, seq, round)
-	if old != nil && old.payload == ph {
+	old, err := st.check(m, ph, req.BadBlockReleased)
+	if err != nil {
+		return VoteSignature{}, sourceRef, err
+	}
+	if old != nil {
 		return VoteSignature{Signature: bytes.Clone(old.signature), Seal: bytes.Clone(old.seal), Reused: true}, sourceRef, nil
-	}
-	if st.highest != nil && seq.Cmp(*st.highest) < 0 {
-		return VoteSignature{}, sourceRef, fmt.Errorf("%w: height %s below the highest signed height %s", ErrDoubleSign, seq, st.highest)
-	}
-	var prepared *types.Round
-	if m.Code == codec.CodeRoundChange {
-		prepared = m.PreparedRound
-		released := req.BadBlockReleased && prepared == nil
-		if cr, ok := st.commits[seq.String()]; ok && !released && (prepared == nil || prepared.Cmp(cr) < 0) {
-			return VoteSignature{}, sourceRef, fmt.Errorf("%w: ROUND-CHANGE below the COMMIT of round %s", ErrDoubleSign, cr)
-		}
-		if old != nil && !released && preparedRank(prepared, old.prepared) < 0 {
-			return VoteSignature{}, sourceRef, fmt.Errorf("%w: ROUND-CHANGE with a lower prepared round", ErrDoubleSign)
-		}
-	} else if old != nil {
-		return VoteSignature{}, sourceRef, fmt.Errorf("%w: code %d at view (%s, %s)", ErrDoubleSign, m.Code, seq, round)
-	} else if reached, ok := st.reached(seq); ok && round.Cmp(reached) < 0 {
-		return VoteSignature{}, sourceRef, fmt.Errorf("%w: code %d at view (%s, %s) below the signed round %s", ErrDoubleSign, m.Code, seq, round, reached)
 	}
 	next := st.clone()
 	if unsettled && !next.prove(seq, proof) {
@@ -446,21 +431,64 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 	if err != nil {
 		return VoteSignature{}, sourceRef, err
 	}
-	next.put(record{code: m.Code, seq: seq, round: round, payload: ph, signature: sig, seal: c.Seal, prepared: prepared})
-	if m.Code == codec.CodeCommit {
-		if cr, ok := next.commits[seq.String()]; !ok || round.Cmp(cr) > 0 {
-			next.commits[seq.String()] = round
-		}
-	}
-	if next.highest == nil || seq.Cmp(*next.highest) > 0 {
-		h := seq
-		next.highest = &h
-	}
-	next.prune()
+	next.add(newRecord(m, ph, sig, c.Seal))
 	if err := s.commit(next); err != nil {
 		return VoteSignature{}, sourceRef, err
 	}
 	return VoteSignature{Signature: bytes.Clone(sig), Seal: bytes.Clone(c.Seal)}, sourceRef, nil
+}
+
+// check applies the rules of SignVote, without the sign floor and the guard, to
+// a vote and the votes of the state. It returns the record of the same vote, for
+// which no new signature is needed, or nil for a vote that may be signed.
+// payload is the hash that tells whether two votes are the same.
+func (st *state) check(m *codec.Message, payload types.Hash, badBlockReleased bool) (*record, error) {
+	seq, round := m.View.Sequence, m.View.Round
+	old := st.find(m.Code, seq, round)
+	if old != nil && old.payload == payload {
+		return old, nil
+	}
+	if st.highest != nil && seq.Cmp(*st.highest) < 0 {
+		return nil, fmt.Errorf("%w: height %s below the highest signed height %s", ErrDoubleSign, seq, st.highest)
+	}
+	if m.Code == codec.CodeRoundChange {
+		prepared := m.PreparedRound
+		released := badBlockReleased && prepared == nil
+		if cr, ok := st.commits[seq.String()]; ok && !released && (prepared == nil || prepared.Cmp(cr) < 0) {
+			return nil, fmt.Errorf("%w: ROUND-CHANGE below the COMMIT of round %s", ErrDoubleSign, cr)
+		}
+		if old != nil && !released && preparedRank(prepared, old.prepared) < 0 {
+			return nil, fmt.Errorf("%w: ROUND-CHANGE with a lower prepared round", ErrDoubleSign)
+		}
+	} else if old != nil {
+		return nil, fmt.Errorf("%w: code %d at view (%s, %s)", ErrDoubleSign, m.Code, seq, round)
+	} else if reached, ok := st.reached(seq); ok && round.Cmp(reached) < 0 {
+		return nil, fmt.Errorf("%w: code %d at view (%s, %s) below the signed round %s", ErrDoubleSign, m.Code, seq, round, reached)
+	}
+	return nil, nil
+}
+
+func newRecord(m *codec.Message, payload types.Hash, signature, seal []byte) record {
+	r := record{code: m.Code, seq: m.View.Sequence, round: m.View.Round, payload: payload, signature: signature, seal: seal}
+	if m.Code == codec.CodeRoundChange {
+		r.prepared = m.PreparedRound
+	}
+	return r
+}
+
+// add takes a signed vote into the state.
+func (st *state) add(r record) {
+	st.put(r)
+	if r.code == codec.CodeCommit {
+		if cr, ok := st.commits[r.seq.String()]; !ok || r.round.Cmp(cr) > 0 {
+			st.commits[r.seq.String()] = r.round
+		}
+	}
+	if st.highest == nil || r.seq.Cmp(*st.highest) > 0 {
+		h := r.seq
+		st.highest = &h
+	}
+	st.prune()
 }
 
 // loadState makes st, which was read from the file, the state.

@@ -323,6 +323,11 @@ type Runner struct {
 	heights                  []heightStart // where the replays of the last heights start
 	floorSkip                map[string]bool
 	lastGen                  [5]uint64
+	// missedVotes are the own votes since the height at which the engine
+	// started, when the sign state lacked some that the log holds; otherwise
+	// nil. An application that lost a block gets to a height with votes later,
+	// so they stay until the next start.
+	missedVotes *privval.Votes
 	// validatorWrite is installed only by the selected functional profile.
 	// The core actor owns it and every functional WAL append using it.
 	validatorWrite     func(wal.Record, bool) (wal.Position, error)

@@ -371,7 +371,9 @@ type tnode struct {
 	// noJournal boots the runner without a message journal.
 	noJournal bool
 	// noReplay boots the runner with ReplayWAL off.
-	noReplay                  bool
+	noReplay bool
+	// wrapSigner replaces the signer that the runner sees.
+	wrapSigner                func(privval.Signer) privval.Signer
 	receiveCache              *transport.ReceiveLedgerOptions
 	nextHeight                *NextHeightLimits
 	receiveFailureCache       *transport.ReceiveFailureOptions
@@ -479,6 +481,9 @@ func (n *tnode) tryBoot() error {
 		Logger: n.logger, Refused: func(code uint64) { n.refused = append(n.refused, code) }}
 	if n.noJournal {
 		d.Journal = nil
+	}
+	if n.wrapSigner != nil {
+		d.Signer = n.wrapSigner(s)
 	}
 	r, err := New(Config{Core: n.opts, ReplayWAL: !n.noReplay, Manual: true, NextHeight: n.nextHeight, ReceiveCache: n.receiveCache, ReceiveFailureCache: n.receiveFailureCache}, d)
 	if err != nil {
