@@ -18,6 +18,9 @@ import (
 const (
 	defaultResyncPauseMinGap   = 32
 	defaultResyncPauseMaxStall = 30 * time.Second
+	// maxFailedStops is the number of stops by synchronisations without
+	// result after which the limit is used, however short the stops were.
+	maxFailedStops = 10
 )
 
 // The caller holds syncMu. Exhaustion never aliases an earlier identity.
@@ -93,13 +96,18 @@ func (n *Node) armResyncStall(d time.Duration) {
 // application at head. The stops by synchronisations that end without
 // success and without progress share one limit; success and progress renew
 // it. After the limit was used, success lets a synchronisation stop the core
-// again, and after the first success progress does too. The caller holds
-// syncMu.
+// again, and after the first success progress does too.
+//
+// A stop without result counts as at least a maxFailedStops-th of the limit. A
+// synchronisation can fail at once every time, for example while this node
+// cannot check headers. Its stops take no time, but each one arms the round
+// timer again with the full duration, so a round that is longer than the time
+// between two stops would never end. The caller holds syncMu.
 func (n *Node) noteSyncEnd(success bool, head *types.Header, maxStall time.Duration) {
 	progress := n.resyncSynced
 	if n.resyncPaused {
 		if progress = n.resyncAdvanced(head); !progress {
-			n.resyncSpent += n.clock.Mono() - n.resyncSince
+			n.resyncSpent += max(n.clock.Mono()-n.resyncSince, maxStall/maxFailedStops)
 		}
 		n.endResyncPause()
 	}
