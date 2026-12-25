@@ -1148,7 +1148,9 @@ when the synchronisation ends, or when the synchronisation has not advanced the
 head for `ResyncPauseMaxStall` (default 30 s); the claimed gap is not verified,
 so the stall limit bounds a pause that a false claim causes. Synchronisations
 that end without success and without a stored block share the limit, so one
-after the other cannot hold the core for longer. After the limit was used, no
+after the other cannot hold the core for longer. Each counts as at least a
+tenth of the limit: a stop starts the round timer again, so many short stops
+could otherwise keep a round from ending. After the limit was used, no
 synchronisation stops the core until one succeeded or ended after it stored a
 block. Blocks that arrive by propagation during the pause do not extend it, and
 neither does a rewind of the head. One case cannot be told from a block of the
@@ -1177,7 +1179,8 @@ when the head has not advanced through synchronisation for
 current head, and no synchronisation stops it again until one succeeded. Only
 heads that the synchronisation stored count, as in the section above.
 Synchronisations that end without success share the limit, so one after the
-other cannot hold the core for longer. The synchronisation goes on, the core
+other cannot hold the core for longer, and each counts as at least a tenth of
+it. The synchronisation goes on, the core
 follows the heads it stores, and its success counts as the first one. The
 setting works without `pause_on_resync` and with it; that one acts only after
 the first success.

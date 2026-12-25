@@ -131,6 +131,37 @@ func TestResyncPauseLimitIsShared(t *testing.T) {
 	}
 }
 
+// Synchronisations that fail at once stop the core only a limited number of
+// times: every stop starts the round timer again, so a longer round would
+// never end while they repeat. Before the first success and after it.
+func TestShortFailedSyncsStopTheCoreRarely(t *testing.T) {
+	for _, option := range []string{"limit_first_sync_stop", "pause_on_resync"} {
+		t.Run(option, func(t *testing.T) {
+			s := newResyncSteps(t, option)
+			if option == "pause_on_resync" {
+				s.end(true)
+			}
+			stops := 0
+			for range 100 {
+				if s.begin() {
+					stops++
+				}
+				s.clock.advance(time.Millisecond)
+				s.end(false)
+				s.clock.advance(10 * time.Second)
+			}
+			if stops != maxFailedStops {
+				t.Errorf("100 synchronisations that failed at once stopped the core %d times, want %d", stops, maxFailedStops)
+			}
+			// A success renews the limit.
+			s.end(true)
+			if paused := s.begin(); paused != (option == "pause_on_resync") {
+				t.Errorf("stopped after a success: %v", paused)
+			}
+		})
+	}
+}
+
 // A synchronisation that stored a block and then ended without success
 // leaves the whole limit to the next one.
 func TestResyncPauseLimitIsRenewedByProgress(t *testing.T) {
