@@ -38,6 +38,8 @@ func TestMisses(t *testing.T) {
 			}
 		}
 	}
+	released := roundChange(10, 1, nil, 1)
+	released.BadBlockReleased = true
 	prepare, commit := vote(codec.CodePrepare, view(10, 0), 1), vote(codec.CodeCommit, view(10, 0), 1)
 	for _, tt := range []struct {
 		name  string
@@ -57,6 +59,8 @@ func TestMisses(t *testing.T) {
 		{"the next height signed", []VoteRequest{prepare}, sign(vote(codec.CodePrepare, view(11, 0), 1)), true},
 		{"heights that the state no longer holds", []VoteRequest{prepare}, sign(prepare, vote(codec.CodePrepare, view(12, 0), 1)), false},
 		{"later ROUND-CHANGE than the log", []VoteRequest{roundChange(10, 2, nil, 1)}, sign(roundChange(10, 2, nil, 1), roundChange(10, 2, rp(1), 1)), false},
+		{"ROUND-CHANGE for a released block after the log", []VoteRequest{commit, roundChange(10, 1, rp(0), 1)}, sign(commit, roundChange(10, 1, rp(0), 1), released), false},
+		{"released block without the COMMIT of the log", []VoteRequest{commit, roundChange(10, 1, rp(0), 1)}, sign(roundChange(10, 1, nil, 1)), true},
 		{"earlier ROUND-CHANGE than the log", []VoteRequest{roundChange(10, 2, nil, 1), roundChange(10, 2, rp(1), 1)}, sign(roundChange(10, 2, nil, 1)), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

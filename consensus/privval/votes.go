@@ -83,10 +83,19 @@ func (s *FileSigner) Misses(v *Votes) bool {
 		if old == nil {
 			return true
 		}
+		if bytes.Equal(old.signature, r.signature) {
+			return false
+		}
+		if r.code != codec.CodeRoundChange {
+			return true
+		}
 		// A ROUND-CHANGE replaces the one of the same round. After a crash
-		// between the two writes the state holds a later one than the log. One
-		// for a released block has no prepared round and counts as earlier.
-		later := r.code == codec.CodeRoundChange && preparedRank(old.prepared, r.prepared) > 0
-		return !later && !bytes.Equal(old.signature, r.signature)
+		// between the two writes the state holds a later one than the log: one
+		// with a higher prepared round, or one for a released block. That has no
+		// prepared round after a COMMIT of a lower round, which nothing but the
+		// release allows.
+		cr, ok := s.st.commits[r.seq.String()]
+		released := old.prepared == nil && ok && cr.Cmp(r.round) < 0
+		return !released && preparedRank(old.prepared, r.prepared) <= 0
 	})
 }

@@ -45,8 +45,8 @@ func (r *Runner) votesMissedBySigner(open types.Height, records []wal.Record) *p
 			return nil
 		}
 		r.log.Error("the sign state lacks votes that this validator signed: it is an older copy, or was removed. "+
-			"The write-ahead log holds them, so they are not contradicted at this height. "+
-			"Do not bring back an older copy of the sign state", "height", open)
+			"The votes of the write-ahead log count too, so none of them is contradicted. "+
+			"Keep both as they are, and do not restore an older copy again", "height", open)
 	}
 	return v
 }
