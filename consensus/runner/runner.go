@@ -335,6 +335,7 @@ type Runner struct {
 
 	running  atomic.Bool
 	snap     publishedSnapshot
+	asked    publishedSnapshot // state of the step that asked for the last block
 	halted   atomic.Pointer[error]
 	lastHead atomic.Pointer[types.Header] // head of the last processed NewHead or Start
 	hkGen    atomic.Uint64                // generation of the periodic tasks
@@ -588,6 +589,27 @@ func (r *Runner) wake() {
 
 // Snapshot returns the summary the consensus goroutine published last.
 func (r *Runner) Snapshot() *consensus.Snapshot { return r.snap.Load() }
+
+// ExtraSeals returns the late votes that a block on head merges into the
+// seals of its parent. Builders use it instead of Snapshot: a step publishes
+// its state only after its writes, so a builder that starts at once can still
+// find the state of the previous height there, whose indices may belong to
+// another validator set. ExtraSeals reads no state older than the step that
+// asked for the last block. It reads a newer published state for the votes
+// that arrive while the builder waits, and returns nothing when the state does
+// not belong to the height after head.
+//
+// Spec: WBFT-SM-067, WBFT-HDR-035
+func (r *Runner) ExtraSeals(head *types.Header) (prepared, committed []types.SealEntry) {
+	state := r.snap.loadPublication()
+	if asked := r.asked.loadPublication(); asked != nil && (state == nil || state.owner.before(asked.owner)) {
+		state = asked
+	}
+	if state == nil || head == nil || state.snapshot.View.Sequence.Cmp(head.Number.AddUint64(1)) != 0 {
+		return (*consensus.Snapshot)(nil).ExtraSeals(head)
+	}
+	return state.snapshot.ExtraSeals(head)
+}
 
 // Running reports whether the engine runs.
 func (r *Runner) Running() bool { return r.running.Load() }
