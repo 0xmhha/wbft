@@ -16,14 +16,15 @@ import (
 //
 // The signer calls the guard without its own lock and only while the state is
 // unsettled, so a guard may read the chain and call the signer. An answer stays
-// valid while other votes are signed: a kept start only gets smaller, and a
-// smaller start proves more.
+// valid while other votes are signed: it depends on the chain and on the start,
+// not on the votes of this process.
 type VoteGuard interface {
-	// ProveVote answers for a vote at height n. kept is the start that the
-	// state keeps, or nil; the guard uses the smaller of it and the start of
-	// the present process. An answer that the guard cannot give, for example
-	// because a header is missing, is the zero VoteProof: the vote is refused.
-	ProveVote(n types.Height, kept *uint64) VoteProof
+	// ProveVote answers for a vote at height n. kept is the start that an
+	// earlier process left in the state, or nil; the guard uses the smaller of
+	// it and the start of the present process. An answer that the guard cannot
+	// give, for example because a header is missing, is the zero VoteProof: the
+	// vote is refused.
+	ProveVote(n types.Height, kept *int64) VoteProof
 }
 
 // VoteProof is the answer of a VoteGuard.
@@ -40,7 +41,7 @@ type VoteProof struct {
 	// Start is, with Free, the start that the state keeps from now on, in Unix
 	// seconds. Everything that the key signs after it is in the state, so a
 	// later process may count from it. The signer never raises a kept start.
-	Start uint64
+	Start int64
 }
 
 // ErrUnproven is a refusal of an unsettled sign state. It is also an
@@ -65,12 +66,16 @@ func (st *state) isSettled() bool { return st.highest != nil && st.start == nil 
 
 // askGuard returns the proof for a vote at n. A state that is settled by then
 // ignores it.
+//
+// The guard does not get a start that this process stored itself. It may find
+// out later that its clock was slow at the start, and the stored start, which is
+// never raised, would take that correction back.
 func (s *FileSigner) askGuard(n types.Height) VoteProof {
 	if s.guard == nil || s.Settled() {
 		return VoteProof{}
 	}
 	s.mu.Lock()
-	kept := s.st.start
+	kept := s.kept
 	s.mu.Unlock()
 	if kept != nil {
 		k := *kept
@@ -105,29 +110,29 @@ const markedStateFormat byte = 3
 
 const markedHeader = 9
 
-func wrapStart(start *uint64, file []byte) []byte {
+func wrapStart(start *int64, file []byte) []byte {
 	if start == nil {
 		return file
 	}
 	out := make([]byte, 0, markedHeader+len(file))
-	out = binary.BigEndian.AppendUint64(append(out, markedStateFormat), *start)
+	out = binary.BigEndian.AppendUint64(append(out, markedStateFormat), uint64(*start))
 	return append(out, file...)
 }
 
-func unwrapStart(file []byte) (*uint64, []byte, error) {
+func unwrapStart(file []byte) (*int64, []byte, error) {
 	if len(file) == 0 || file[0] != markedStateFormat {
 		return nil, file, nil
 	}
 	if len(file) <= markedHeader {
 		return nil, nil, ErrStateCorrupt
 	}
-	start := binary.BigEndian.Uint64(file[1:markedHeader])
+	start := int64(binary.BigEndian.Uint64(file[1:markedHeader]))
 	return &start, file[markedHeader:], nil
 }
 
 // keepStart adds a start read from the file. It belongs to a signature and to
 // a floor below it.
-func (st *state) keepStart(start *uint64) error {
+func (st *state) keepStart(start *int64) error {
 	if start != nil && (st.highest == nil || st.floor == nil || st.floor.Cmp(*st.highest) >= 0) {
 		return ErrStateCorrupt
 	}

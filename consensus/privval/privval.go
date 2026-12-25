@@ -106,7 +106,7 @@ type record struct {
 type state struct {
 	highest *types.Height
 	floor   *types.Height
-	start   *uint64 // kept start of an unsettled state (VoteProof.Start)
+	start   *int64 // kept start of an unsettled state (VoteProof.Start)
 	records []record
 	commits map[string]types.Round // key: seq.String()
 }
@@ -146,6 +146,7 @@ type FileSigner struct {
 	blsPub []byte
 
 	st      state
+	kept    *int64      // the kept start as the file had it when it was opened (askGuard)
 	settled atomic.Bool // st.isSettled(), readable without mu
 	source  sourceState
 	domain  *types.RoundChangeDomain
@@ -206,7 +207,7 @@ func newSigner(fs fsys.FS, faults faultpoint.Handler, secret, blsSecret []byte, 
 		if err := st.keepStart(start); err != nil {
 			return nil, err
 		}
-		s.setState(st)
+		s.loadState(st)
 	}
 	return s, nil
 }
@@ -452,9 +453,18 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 	return VoteSignature{Signature: bytes.Clone(sig), Seal: bytes.Clone(c.Seal)}, sourceRef, nil
 }
 
+// loadState makes st, which was read from the file, the state.
+func (s *FileSigner) loadState(st state) {
+	s.setState(st)
+	s.kept = st.start
+}
+
 // setState makes st the state.
 func (s *FileSigner) setState(st state) {
 	s.st = st
+	if st.start == nil {
+		s.kept = nil
+	}
 	s.settled.Store(st.isSettled())
 }
 

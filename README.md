@@ -1349,7 +1349,9 @@ nothing. The guard gives one of two proofs:
   membership and keeps the start of the process.
 
 A later process counts from the kept start when it is earlier than its own,
-because everything that the key signed after it is in the file. A state with a
+because everything that the key signed after it is in the file. Start a
+validator only when its clock is synchronised: a start that a slow clock gave is
+kept too and lets a later process sign too early. A state with a
 signature and without a kept start is settled, so files of versions without a
 guard are read as before. `ClearSignFloor` also removes the floor and the kept
 start of an unsettled state with a signature, which settles it without a proof.

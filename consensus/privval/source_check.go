@@ -326,7 +326,7 @@ func sourceUnsettled(st publicState) bool { return st.HasHighest == 0 || st.star
 // height leaves a floor one or two heights below the vote, not lower than before,
 // with a start that is not later than before; and a signer without a guard
 // changes neither.
-func sourceProof(before, got publicState, seq *big.Int) (hasFloor uint64, floor *big.Int, start *uint64, ok bool) {
+func sourceProof(before, got publicState, seq *big.Int) (hasFloor uint64, floor *big.Int, start *int64, ok bool) {
 	switch {
 	case got.HasFloor == 0 && got.start == nil:
 		return 0, new(big.Int), nil, true
@@ -342,7 +342,7 @@ func sourceProof(before, got publicState, seq *big.Int) (hasFloor uint64, floor 
 	return 1, got.Floor, got.start, true
 }
 
-func sameStart(a, b *uint64) bool {
+func sameStart(a, b *int64) bool {
 	if a == nil || b == nil {
 		return a == b
 	}

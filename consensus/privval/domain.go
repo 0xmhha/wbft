@@ -118,7 +118,7 @@ func (snapshot *StateSnapshot) openMaterial(signer *FileSigner, sources *SourceO
 		return nil, ErrStateProfile
 	}
 	signer.domain = source.domain.Copy()
-	signer.setState(source.state.clone())
+	signer.loadState(source.state.clone())
 	if !source.exists {
 		if err := source.fs.MkdirAll(filepath.Dir(source.file), 0o700); err != nil {
 			return nil, err

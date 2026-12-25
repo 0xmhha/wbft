@@ -131,7 +131,7 @@ func TestGuardedSourcesReject(t *testing.T) {
 				key.domain = signerDomain(t, 3)
 				st, err = decodeDomainState(raw, key.domain, key.addr)
 			} else {
-				var start *uint64
+				var start *int64
 				var file []byte
 				start, file, _ = unwrapStart(raw)
 				if st, err = decodeState(file); err == nil {
@@ -158,7 +158,7 @@ func TestGuardedSourcesReject(t *testing.T) {
 			}
 		}
 		height := func(n uint64) *types.Height { h := types.HeightFromUint64(n); return &h }
-		start := func(n uint64) *uint64 { return &n }
+		start := func(n int64) *int64 { return &n }
 		for what, change := range map[string]func([]Source){ //wbft:unordered independent cases
 			"settled to unsettled": func(l []Source) {
 				after(l, at(l, 1013, "ok"), func(st *state) { st.floor, st.start = height(1012), start(1) })

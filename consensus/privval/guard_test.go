@@ -19,17 +19,17 @@ import (
 // times and by the first height of the key's membership at each height.
 type tableGuard struct {
 	mu    sync.Mutex
-	start uint64 // start of the process
+	start int64 // start of the process
 	time  func(n uint64) uint64
 	first func(n uint64) uint64
 	calls int
-	kept  *uint64 // of the last call
+	kept  *int64 // of the last call
 	hook  func()
 }
 
 const guardMargin = 10
 
-func (g *tableGuard) ProveVote(h types.Height, kept *uint64) VoteProof {
+func (g *tableGuard) ProveVote(h types.Height, kept *int64) VoteProof {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls++
@@ -43,8 +43,8 @@ func (g *tableGuard) ProveVote(h types.Height, kept *uint64) VoteProof {
 	}
 	s := g.first(n)
 	switch {
-	case n > 1 && g.time(n-1) > start+guardMargin,
-		s < n && g.time(min(s+1, n-1))+guardMargin >= start:
+	case n > 1 && int64(g.time(n-1)) > start+guardMargin,
+		s < n && int64(g.time(min(s+1, n-1)))+guardMargin >= start:
 		return VoteProof{Complete: true}
 	case n <= s+1:
 		return VoteProof{Free: true, Mark: types.HeightFromUint64(s - 1), Start: start}
@@ -53,7 +53,7 @@ func (g *tableGuard) ProveVote(h types.Height, kept *uint64) VoteProof {
 }
 
 // oldChain has the block times 1, 2, 3, ... and one membership from height 1.
-func oldChain(start uint64) *tableGuard {
+func oldChain(start int64) *tableGuard {
 	return &tableGuard{start: start, time: func(n uint64) uint64 { return n }, first: func(uint64) uint64 { return 1 }}
 }
 
@@ -229,16 +229,65 @@ func TestGuardMarkAboveVote(t *testing.T) {
 func TestGuardKeepsSmallerStart(t *testing.T) {
 	store := fsys.NewMem()
 	open := guardedOpeners["plain"]
-	free := func(start uint64) fixedGuard { return fixedGuard{Free: true, Start: start} }
+	free := func(start int64) fixedGuard { return fixedGuard{Free: true, Start: start} }
 	sign(t, open(t, Options{FS: store, Guard: free(5)}), prepare(1))
 	s := open(t, Options{FS: store, Guard: free(9)})
 	sign(t, s, prepare(2))
 	expectState(t, s, false, 0, 5, "later start")
 }
 
+// The guard corrects the start of its process when the clock was slow at first.
+// The start that this process stored before must not take the correction back.
+// After a restart the stored start counts, even though it is too early.
+func TestGuardClockCorrected(t *testing.T) {
+	eachOpener(t, func(t *testing.T, open func(fsys.FS, VoteGuard) *FileSigner) {
+		chain := func(start int64) *tableGuard {
+			g := oldChain(start)
+			g.time = func(n uint64) uint64 { return 500 + n } // block 499, which a former process had, is from 999
+			return g
+		}
+		store := fsys.NewMem()
+		g := chain(900) // it is 1000
+		s := open(store, g)
+		sign(t, s, prepare(1))
+		expectState(t, s, false, 0, 900, "slow clock")
+		g.start = 1000
+		refused(t, s, prepare(500), ErrUnproven)
+		if g.kept != nil {
+			t.Fatal("the guard got the start of its own process:", *g.kept)
+		}
+		sign(t, s, prepare(2))
+		expectState(t, s, false, 0, 900, "a stored start is never raised")
+		refused(t, s, prepare(500), ErrUnproven)
+
+		g = chain(1000)
+		s = open(store, g)
+		sign(t, s, prepare(500))
+		if g.kept == nil || *g.kept != 900 {
+			t.Fatal("start from the file", g.kept)
+		}
+		expectState(t, s, true, -1, -1, "after a restart")
+	})
+}
+
+// The start of a clock before 1970 is negative and stays so in the file.
+func TestGuardNegativeStart(t *testing.T) {
+	eachOpener(t, func(t *testing.T, open func(fsys.FS, VoteGuard) *FileSigner) {
+		store := fsys.NewMem()
+		sign(t, open(store, oldChain(-1000)), prepare(1))
+		g := oldChain(1000)
+		s := open(store, g)
+		expectState(t, s, false, 0, -1000, "from the file")
+		sign(t, s, prepare(3))
+		if g.kept == nil || *g.kept != -1000 {
+			t.Fatal("kept", g.kept)
+		}
+	})
+}
+
 type fixedGuard VoteProof
 
-func (g fixedGuard) ProveVote(types.Height, *uint64) VoteProof { return VoteProof(g) }
+func (g fixedGuard) ProveVote(types.Height, *int64) VoteProof { return VoteProof(g) }
 
 // The key leaves the set after its first membership (1 to 9) without a settled
 // vote and comes back at 21. The kept start of the first membership stays when
@@ -248,7 +297,7 @@ func (g fixedGuard) ProveVote(types.Height, *uint64) VoteProof { return VoteProo
 // first one can come from a clock that was ahead.
 func TestGuardSecondMembership(t *testing.T) {
 	eachOpener(t, func(t *testing.T, open func(fsys.FS, VoteGuard) *FileSigner) {
-		back := func(start uint64) *tableGuard {
+		back := func(start int64) *tableGuard {
 			g := oldChain(start)
 			g.first = func(n uint64) uint64 {
 				if n < 21 {
@@ -270,12 +319,12 @@ func TestGuardSecondMembership(t *testing.T) {
 			{first: 4500, second: 5000, kept: 4500},
 		} {
 			store := fsys.NewMem()
-			s := open(store, back(uint64(c.first)))
+			s := open(store, back(int64(c.first)))
 			sign(t, s, prepare(1))
 			sign(t, s, prepare(2))
 			expectState(t, s, false, 0, c.first, "first membership")
 
-			s = open(store, back(uint64(c.second)))
+			s = open(store, back(int64(c.second)))
 			sign(t, s, prepare(21))
 			expectState(t, s, false, 20, c.kept, "second membership: the mark is raised, the smaller start stays")
 			sign(t, s, prepare(22))
@@ -343,19 +392,17 @@ func TestGuardFailedWrite(t *testing.T) {
 		if !s.Empty() {
 			t.Fatal("the state holds the vote that was not written")
 		}
-		// The guard is asked again, and not with a start that is not on the disk.
 		sign(t, s, prepare(1))
-		if g.kept != nil {
-			t.Fatalf("kept start %d before the first mark", *g.kept)
-		}
 		g.start = 900
 		fail("smaller start", signAt(2), false, 0, 1000)
 		sign(t, s, prepare(2))
-		if g.kept == nil || *g.kept != 1000 {
-			t.Fatal("the guard did not get the kept start of the file")
-		}
 		expectState(t, s, false, 0, 900, "smaller start written")
 		fail("settled", signAt(1012), false, 0, 900)
+		s = open(store, g)
+		refused(t, s, prepare(500), ErrUnproven)
+		if g.kept == nil || *g.kept != 900 {
+			t.Fatal("the guard did not get the start that is on the disk")
+		}
 		fail("clear", s.ClearSignFloor, false, 0, 900)
 		sign(t, s, prepare(1012))
 		expectState(t, s, true, -1, -1, "written")

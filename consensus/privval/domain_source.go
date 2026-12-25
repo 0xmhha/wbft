@@ -34,13 +34,13 @@ type sourceDomainStateRLP struct {
 // publicState is a parsed state with the kept start of its file, if any.
 type publicState struct {
 	fileState
-	start *uint64
+	start *int64
 }
 
 func decodeSourceState(s Source, raw []byte, limit uint64) (publicState, error) {
-	var start *uint64
+	var start *int64
 	if len(raw) > 9 && raw[0] == 3 {
-		n := binary.BigEndian.Uint64(raw[1:9])
+		n := int64(binary.BigEndian.Uint64(raw[1:9]))
 		start, raw = &n, raw[9:]
 	}
 	f, err := decodeSourceFile(s, raw, limit)
@@ -81,7 +81,7 @@ func encodeSourceState(s Source, st publicState) ([]byte, error) {
 	if err != nil || st.start == nil {
 		return file, err
 	}
-	return append(binary.BigEndian.AppendUint64([]byte{3}, *st.start), file...), nil
+	return append(binary.BigEndian.AppendUint64([]byte{3}, uint64(*st.start)), file...), nil
 }
 
 func encodeSourceFile(s Source, st fileState) ([]byte, error) {
