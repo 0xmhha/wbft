@@ -503,6 +503,8 @@ func (r *Runner) requestBuild(o consensus.RequestBuild, step *uint64) {
 	wait := o.Wait(r.d.Clock.Now().UnixNano())
 	r.emit(event.Record{Kind: event.BuildRequest, View: event.ViewOf(types.View{Sequence: o.Height, Round: o.Round}),
 		Fields: map[string]any{"round": o.Round.String(), "wait_ms": wait.Milliseconds()}}, step)
+	// The builder can start before this step publishes its state.
+	r.asked.publish(r.core.Snapshot(), snapshotOwner{engine: r.engineRun, step: r.step, phase: snapshotBuild})
 	r.d.App.ReadyToBuild(o, wait, r.buildDone)
 }
 

@@ -17,12 +17,18 @@ type snapshotOwner struct {
 	replayed     bool
 }
 
+// before reports whether o belongs to an earlier step than p.
+func (o snapshotOwner) before(p snapshotOwner) bool {
+	return o.engine < p.engine || o.engine == p.engine && o.step < p.step
+}
+
 const (
 	snapshotInitial = "initial"
 	snapshotStart   = "start"
 	snapshotStep    = "step"
 	snapshotReplay  = "replay"
 	snapshotStopped = "stopped"
+	snapshotBuild   = "build" // kept with a build request, never published
 )
 
 // snapshotPublication is immutable once published. Retaining it retains the

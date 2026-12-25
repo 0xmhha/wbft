@@ -261,6 +261,23 @@ func (a *app) ReadyToBuild(req consensus.RequestBuild, wait time.Duration, done 
 		samples = a.n.spec.BuildDelay
 	}
 	delay := wait + sample(s.rng, samples)
+	// A builder that cannot assemble a block (a node that is not the proposer
+	// of an epoch block) proposes nothing, as the reference's builder does.
+	build := func() *types.Block {
+		head := a.chain.head.Header
+		if head.Number.AddUint64(1).Cmp(req.Height) != 0 {
+			return nil
+		}
+		b, err := a.build(head)
+		if err != nil {
+			return nil
+		}
+		return b
+	}
+	if s.probe.eagerBuild {
+		early := build()
+		build = func() *types.Block { return early }
+	}
 	gen := a.gen
 	a.n.clock.AfterFunc(delay, func() {
 		if gen != a.gen || a.n.r == nil {
@@ -271,18 +288,9 @@ func (a *app) ReadyToBuild(req consensus.RequestBuild, wait time.Duration, done 
 			return
 		default:
 		}
-		head := a.chain.head.Header
-		if head.Number.AddUint64(1).Cmp(req.Height) != 0 {
-			return
+		if b := build(); b != nil {
+			a.n.r.Submit(b)
 		}
-		b, err := a.build(head)
-		if err != nil {
-			// A builder that cannot assemble a block (a node that is not
-			// the proposer of an epoch block) proposes nothing, as the
-			// reference's builder does.
-			return
-		}
-		a.n.r.Submit(b)
 	})
 }
 
@@ -293,7 +301,7 @@ func (a *app) build(head *types.Header) (*types.Block, error) {
 	root := keccak.Sum256(head.Root[:], n.Bytes())
 	skel := &types.Header{ParentHash: codec.BlockHash(head), UncleHash: types.EmptyUncleHash, Number: n, Root: root,
 		GasLimit: head.GasLimit, BaseFee: head.BaseFee, Extra: []byte("wbft-sim")}
-	ep, ec := a.n.r.Snapshot().ExtraSeals(head)
+	ep, ec := a.n.r.ExtraSeals(head)
 	h, err := header.PrepareProposal(a.env(), skel, a.proposalInputs(n, ep, ec))
 	if err != nil {
 		return nil, err
