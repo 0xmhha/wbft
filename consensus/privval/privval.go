@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/0xmhha/wbft/codec"
 	"github.com/0xmhha/wbft/codec/rlp"
@@ -75,7 +76,7 @@ var (
 	ErrBelowSignFloor    = errors.New("privval: refused, at or below the sign floor")
 	ErrSignStateNotEmpty = errors.New("privval: sign state already holds a signature")
 	ErrStateCorrupt      = errors.New("privval: sign state file is damaged")
-	ErrStateFormat       = errors.New("privval: sign state file has an unknown format")
+	ErrStateFormat       = errors.New("privval: sign state file has an unknown format; if a newer version wrote it, start that version again and keep the file")
 	ErrBadRequest        = errors.New("privval: malformed sign request")
 )
 
@@ -105,6 +106,7 @@ type record struct {
 type state struct {
 	highest *types.Height
 	floor   *types.Height
+	start   *int64 // kept start of an unsettled state (VoteProof.Start)
 	records []record
 	commits map[string]types.Round // key: seq.String()
 }
@@ -123,6 +125,9 @@ type Options struct {
 	// BLSSecret is the 32-byte BLS secret key the signer seals with. Nil
 	// derives it from the node key (WBFT-CRYPTO-020).
 	BLSSecret []byte
+	// Guard protects an unsettled sign state. Nil signs without a proof, as
+	// the sign floor and the signatures of the state allow.
+	Guard VoteGuard
 }
 
 // FileSigner signs with a node key file and keeps its sign state in a file.
@@ -133,15 +138,18 @@ type FileSigner struct {
 	file   string
 	dir    string
 	faults faultpoint.Handler
+	guard  VoteGuard
 
 	key    *ecdsa.PrivateKey
 	bls    *bls.SecretKey
 	addr   types.Address
 	blsPub []byte
 
-	st     state
-	source sourceState
-	domain *types.RoundChangeDomain
+	st      state
+	kept    *int64      // the kept start as the file had it when it was opened (askGuard)
+	settled atomic.Bool // st.isSettled(), readable without mu
+	source  sourceState
+	domain  *types.RoundChangeDomain
 }
 
 var _ Signer = (*FileSigner)(nil)
@@ -188,11 +196,18 @@ func newSigner(fs fsys.FS, faults faultpoint.Handler, secret, blsSecret []byte, 
 	case err != nil:
 		return nil, err
 	default:
-		st, err := decodeState(data)
+		start, file, err := unwrapStart(data)
 		if err != nil {
 			return nil, err
 		}
-		s.st = st
+		st, err := decodeState(file)
+		if err != nil {
+			return nil, err
+		}
+		if err := st.keepStart(start); err != nil {
+			return nil, err
+		}
+		s.loadState(st)
 	}
 	return s, nil
 }
@@ -269,8 +284,9 @@ func (s *FileSigner) InitSignFloor(h types.Height) (sourceErr error) {
 	return s.commit(next)
 }
 
-// ClearSignFloor removes the floor. It is allowed only while no signature has
-// been recorded.
+// ClearSignFloor removes the floor. It is allowed while no signature has been
+// recorded, and for an unsettled state with a signature: its floor is below the
+// signature and its kept start goes too, so the state is settled.
 func (s *FileSigner) ClearSignFloor() (sourceErr error) {
 	s.mu.Lock()
 	record := s.beginSource("clear_floor")
@@ -279,11 +295,11 @@ func (s *FileSigner) ClearSignFloor() (sourceErr error) {
 		s.mu.Unlock()
 		s.publishSource(record)
 	}()
-	if s.st.highest != nil {
+	if s.st.isSettled() {
 		return ErrSignStateNotEmpty
 	}
 	next := s.st.clone()
-	next.floor = nil
+	next.floor, next.start = nil, nil
 	return s.commit(next)
 }
 
@@ -340,7 +356,9 @@ func preparedRank(a, b *types.Round) int {
 //     COMMIT of round r at the sequence, a ROUND-CHANGE of that sequence
 //     must report a prepared round of at least r. Both conditions are
 //     waived for a ROUND-CHANGE without a prepared pair whose request says
-//     that the bad-block rule released the pair (BadBlockReleased).
+//     that the bad-block rule released the pair (BadBlockReleased);
+//   - an unsettled state signs a new payload only as its guard proves
+//     (VoteGuard), and is refused otherwise (ErrUnproven).
 //
 // Heights are compared with their full values.
 func (s *FileSigner) SignVote(req VoteRequest) (VoteSignature, error) {
@@ -373,6 +391,7 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 	}
 	ph := keccak.Sum256(payload)
 	seq, round := m.View.Sequence, m.View.Round
+	proof := s.askGuard(seq)
 
 	s.mu.Lock()
 	sourceRec := s.beginSource("vote")
@@ -409,11 +428,14 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 	} else if old != nil {
 		return VoteSignature{}, sourceRef, fmt.Errorf("%w: code %d at view (%s, %s)", ErrDoubleSign, m.Code, seq, round)
 	}
+	next := st.clone()
+	if s.guard != nil && !st.isSettled() && !next.prove(seq, proof) {
+		return VoteSignature{}, sourceRef, ErrUnproven
+	}
 	sig, err := ecdsa.Sign(ph, s.key)
 	if err != nil {
 		return VoteSignature{}, sourceRef, err
 	}
-	next := st.clone()
 	next.put(record{code: m.Code, seq: seq, round: round, payload: ph, signature: sig, seal: c.Seal, prepared: prepared})
 	if m.Code == codec.CodeCommit {
 		if cr, ok := next.commits[seq.String()]; !ok || round.Cmp(cr) > 0 {
@@ -429,6 +451,21 @@ func (s *FileSigner) signVoteSource(req VoteRequest) (sourceSig VoteSignature, s
 		return VoteSignature{}, sourceRef, err
 	}
 	return VoteSignature{Signature: bytes.Clone(sig), Seal: bytes.Clone(c.Seal)}, sourceRef, nil
+}
+
+// loadState makes st, which was read from the file, the state.
+func (s *FileSigner) loadState(st state) {
+	s.setState(st)
+	s.kept = st.start
+}
+
+// setState makes st the state.
+func (s *FileSigner) setState(st state) {
+	s.st = st
+	if st.start == nil {
+		s.kept = nil
+	}
+	s.settled.Store(st.isSettled())
 }
 
 // commit writes next durably and then makes it the state.
@@ -452,7 +489,7 @@ func (s *FileSigner) commit(next state) error {
 		r.WriteResult = "ok"
 	}
 	faultpoint.Hit(s.faults, faultpoint.PrivvalAfterPersist)
-	s.st = next
+	s.setState(next)
 	return nil
 }
 
@@ -497,14 +534,15 @@ func (st *state) prune() {
 }
 
 func (st *state) clone() state {
-	c := state{highest: st.highest, floor: st.floor, records: slices.Clone(st.records), commits: make(map[string]types.Round, len(st.commits))}
+	c := state{highest: st.highest, floor: st.floor, start: st.start, records: slices.Clone(st.records), commits: make(map[string]types.Round, len(st.commits))}
 	for k, v := range st.commits { //wbft:unordered copy
 		c.commits[k] = v
 	}
 	return c
 }
 
-// File encoding: one format byte, then the RLP list of fileState.
+// File encoding: one format byte, then the RLP list of fileState. A file with a
+// kept start has a header before that (markedStateFormat).
 
 type fileRecord struct {
 	Code        uint64

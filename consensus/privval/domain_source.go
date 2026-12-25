@@ -2,6 +2,7 @@ package privval
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math/big"
 
 	"github.com/0xmhha/wbft/codec"
@@ -30,7 +31,29 @@ type sourceDomainStateRLP struct {
 	State      []byte
 }
 
-func decodeSourceState(s Source, raw []byte, limit uint64) (fileState, error) {
+// publicState is a parsed state with the kept start of its file, if any.
+type publicState struct {
+	fileState
+	start *int64
+}
+
+func decodeSourceState(s Source, raw []byte, limit uint64) (publicState, error) {
+	var start *int64
+	if len(raw) > 9 && raw[0] == 3 {
+		n := int64(binary.BigEndian.Uint64(raw[1:9]))
+		start, raw = &n, raw[9:]
+	}
+	f, err := decodeSourceFile(s, raw, limit)
+	if err != nil {
+		return publicState{}, err
+	}
+	if start != nil && (f.HasHighest == 0 || f.HasFloor == 0 || f.Floor.Cmp(f.Highest) >= 0) {
+		return publicState{}, ErrSource
+	}
+	return publicState{f, start}, nil
+}
+
+func decodeSourceFile(s Source, raw []byte, limit uint64) (fileState, error) {
 	if s.Version == SourceVersion {
 		return decodeSourcePublicState(raw, limit, s.Address)
 	}
@@ -53,7 +76,15 @@ func decodeSourceState(s Source, raw []byte, limit uint64) (fileState, error) {
 	return decodeSourcePublicState(wire.State, limit, s.Address)
 }
 
-func encodeSourceState(s Source, st fileState) ([]byte, error) {
+func encodeSourceState(s Source, st publicState) ([]byte, error) {
+	file, err := encodeSourceFile(s, st.fileState)
+	if err != nil || st.start == nil {
+		return file, err
+	}
+	return append(binary.BigEndian.AppendUint64([]byte{3}, uint64(*st.start)), file...), nil
+}
+
+func encodeSourceFile(s Source, st fileState) ([]byte, error) {
 	legacy, err := encodeSourcePublicState(st)
 	if err != nil || s.Version == SourceVersion {
 		return legacy, err

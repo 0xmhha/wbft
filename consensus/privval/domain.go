@@ -86,14 +86,21 @@ func (snapshot *StateSnapshot) OpenKeySigner(secret []byte, faults faultpoint.Ha
 // OpenKeySignerWithBLS is OpenKeySigner with a separate BLS secret key; nil
 // derives it from the node key.
 func (snapshot *StateSnapshot) OpenKeySignerWithBLS(secret, blsSecret []byte, faults faultpoint.Handler, sources *SourceOptions) (*FileSigner, error) {
+	return snapshot.OpenKeySignerWithOptions(Options{Faults: faults, Sources: sources, BLSSecret: blsSecret}, secret)
+}
+
+// OpenKeySignerWithOptions is OpenKeySigner with the options of the signer. The
+// file system and the domain are those of the snapshot.
+func (snapshot *StateSnapshot) OpenKeySignerWithOptions(opt Options, secret []byte) (*FileSigner, error) {
 	if snapshot == nil || snapshot.src == nil {
 		return nil, ErrStateProfile
 	}
-	material, err := newSignerMaterial(snapshot.src.fs, faults, secret, blsSecret, snapshot.src.file)
+	material, err := newSignerMaterial(snapshot.src.fs, opt.Faults, secret, opt.BLSSecret, snapshot.src.file)
 	if err != nil {
 		return nil, err
 	}
-	return snapshot.openMaterial(material, sources)
+	material.guard = opt.Guard
+	return snapshot.openMaterial(material, opt.Sources)
 }
 
 func (snapshot *StateSnapshot) openMaterial(signer *FileSigner, sources *SourceOptions) (*FileSigner, error) {
@@ -110,7 +117,8 @@ func (snapshot *StateSnapshot) openMaterial(signer *FileSigner, sources *SourceO
 	if (err == nil) != source.exists || err == nil && !bytes.Equal(raw, source.raw) {
 		return nil, ErrStateProfile
 	}
-	signer.domain, signer.st = source.domain.Copy(), source.state.clone()
+	signer.domain = source.domain.Copy()
+	signer.loadState(source.state.clone())
 	if !source.exists {
 		if err := source.fs.MkdirAll(filepath.Dir(source.file), 0o700); err != nil {
 			return nil, err
@@ -150,6 +158,7 @@ func newDomainSigner(options Options, secret []byte, file string) (*FileSigner, 
 	if err != nil {
 		return nil, err
 	}
+	signer.guard = options.Guard
 	snapshot, err := InspectSignState(fs, file, signer.addr, options.RoundChangeDomain)
 	if err != nil {
 		return nil, err
@@ -162,29 +171,33 @@ func (s *FileSigner) RoundChangeDomain() *types.RoundChangeDomain { return s.dom
 
 func (s *FileSigner) encodeState(st state) ([]byte, error) {
 	legacy, err := encodeState(st)
-	if err != nil || s.domain == nil {
-		return legacy, err
+	if err != nil {
+		return nil, err
+	}
+	if s.domain == nil {
+		return wrapStart(st.start, legacy), nil
 	}
 	body, err := rlp.Encode(domainStateRLP{domainStateVersion, s.domain.ChainID(), s.domain.GenesisHash(), s.domain.Activation().Big(), s.addr, legacy})
 	if err != nil {
 		return nil, err
 	}
-	return append([]byte{domainStateFormat}, body...), nil
+	return wrapStart(st.start, append([]byte{domainStateFormat}, body...)), nil
 }
 
 func decodeDomainState(raw []byte, domain *types.RoundChangeDomain, self types.Address) (state, error) {
 	var empty state
-	if len(raw) == 0 {
+	start, file, err := unwrapStart(raw)
+	if err != nil || len(file) == 0 {
 		return empty, ErrStateCorrupt
 	}
-	if raw[0] == stateFormat {
+	if file[0] == stateFormat {
 		return empty, ErrStateProfile
 	}
-	if raw[0] != domainStateFormat {
+	if file[0] != domainStateFormat {
 		return empty, ErrStateFormat
 	}
 	var wire domainStateRLP
-	if rlp.DecodeStrict(raw[1:], &wire) != nil {
+	if rlp.DecodeStrict(file[1:], &wire) != nil {
 		return empty, ErrStateCorrupt
 	}
 	if wire.Version != domainStateVersion {
@@ -195,6 +208,9 @@ func decodeDomainState(raw []byte, domain *types.RoundChangeDomain, self types.A
 	}
 	st, err := decodeState(wire.State)
 	if err != nil {
+		return empty, err
+	}
+	if err := st.keepStart(start); err != nil {
 		return empty, err
 	}
 	seen := map[string]bool{}
