@@ -175,3 +175,31 @@ func AppendFileSync(fsys FS, dir, name string, data []byte, perm fs.FileMode) er
 	}
 	return err
 }
+
+// LineFile appends lines to the file Name in Dir with AppendFileSync. When the
+// file ends in the middle of a line, because the process stopped during a write
+// or a write failed, it ends that line first, so that only the torn line is lost
+// and not the next one too. It is not safe for concurrent use, and nothing else
+// may append to the file.
+type LineFile struct {
+	FS        FS
+	Dir, Name string
+	whole     bool // the file is known to end with a whole line
+}
+
+// Append appends line, which ends with a line break, and syncs the file. It reads
+// the file only the first time and after a failed Append.
+func (l *LineFile) Append(line []byte) error {
+	if !l.whole {
+		b, err := l.FS.ReadFile(l.Name)
+		if err != nil && !IsNotExist(err) {
+			return err
+		}
+		if len(b) > 0 && b[len(b)-1] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
+	err := AppendFileSync(l.FS, l.Dir, l.Name, line, 0o600)
+	l.whole = err == nil
+	return err
+}

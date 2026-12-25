@@ -3,9 +3,11 @@ package fsys
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -153,5 +155,74 @@ func TestAppendFileSync(t *testing.T) {
 	}
 	if b, err := os.ReadFile(name); err != nil || string(b) != "xx" {
 		t.Fatalf("%q, %v", b, err)
+	}
+}
+
+// torn is a file system whose next write stores half of the data and fails.
+type torn struct {
+	*Mem
+	fail, reads int
+}
+
+type tornFile struct {
+	File
+	fs *torn
+}
+
+var errWrite = errors.New("write failed")
+
+func (f *torn) ReadFile(name string) ([]byte, error) { f.reads++; return f.Mem.ReadFile(name) }
+
+func (f *torn) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	file, err := f.Mem.OpenFile(name, flag, perm)
+	return tornFile{file, f}, err
+}
+
+func (f tornFile) Write(p []byte) (int, error) {
+	if f.fs.fail == 0 {
+		return f.File.Write(p)
+	}
+	f.fs.fail--
+	n, _ := f.File.Write(p[:len(p)/2])
+	return n, errWrite
+}
+
+// TestLineFile checks that a line after a torn one starts on its own, after a new
+// start and after failed writes, and that only these cases read the file.
+func TestLineFile(t *testing.T) {
+	f := &torn{Mem: NewMem()}
+	_ = f.MkdirAll("/d", 0o700)
+	write(t, f.Mem, "/d/f", []byte("one\ntw"), true)
+	l := LineFile{FS: f, Dir: "/d", Name: "/d/f"}
+	add := func(s string, want error) {
+		t.Helper()
+		if err := l.Append([]byte(s + "\n")); !errors.Is(err, want) {
+			t.Fatalf("append %s: %v, want %v", s, err, want)
+		}
+	}
+	add("three", nil)
+	for range 100 {
+		add("x", nil)
+	}
+	if f.reads != 1 {
+		t.Errorf("%d reads for 101 lines, want 1", f.reads)
+	}
+	f.fail = 2
+	add("four", errWrite)
+	add("five", errWrite)
+	add("six", nil)
+	if err := f.Rename("/d/f", "/d/g"); err != nil {
+		t.Fatal(err)
+	}
+	add("seven", nil)
+	if f.reads != 3 {
+		t.Errorf("%d reads, want one more after each failed write", f.reads)
+	}
+	b, _ := f.Mem.ReadFile("/d/g")
+	if got, want := string(b), "one\ntw\nthree\n"+strings.Repeat("x\n", 100)+"fo\nfi\nsix\n"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if b, _ := f.Mem.ReadFile("/d/f"); string(b) != "seven\n" {
+		t.Errorf("%q in the new file", b)
 	}
 }

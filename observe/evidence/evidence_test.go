@@ -137,3 +137,37 @@ func TestStoreFailedDirectorySync(t *testing.T) {
 		t.Errorf("%+v after a crash, %v; want the record that was stored", got, err)
 	}
 }
+
+// TestStoreAfterTornLine stops in the middle of a write: the records that follow
+// after a new start are kept.
+func TestStoreAfterTornLine(t *testing.T) {
+	m := fsys.NewMem()
+	for i, height := range []string{"1", "3", "4"} {
+		s, err := Open(m, "/ev", Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Add(Record{Height: height, Time: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			continue
+		}
+		f, err := m.OpenFile(path.Join("/ev", current), os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte(`{"height":"2","ro`)); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	s, err := Open(m, "/ev", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Range(big.NewInt(0), big.NewInt(9))
+	if err != nil || len(got) != 3 || got[1].Height != "3" || got[2].Height != "4" {
+		t.Fatalf("%+v, %v; want the records 1, 3 and 4", got, err)
+	}
+}

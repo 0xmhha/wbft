@@ -46,8 +46,9 @@ type Store struct {
 	dir  string
 	half int
 
-	mu sync.Mutex
-	n  int // records in the current file
+	mu   sync.Mutex
+	file fsys.LineFile // the current file
+	n    int           // records in it
 }
 
 // Open opens the store in dir, creating it.
@@ -58,7 +59,7 @@ func Open(f fsys.FS, dir string, o Options) (*Store, error) {
 	if err := f.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{fs: f, dir: dir, half: max(o.MaxRecords/2, 1)}
+	s := &Store{fs: f, dir: dir, half: max(o.MaxRecords/2, 1), file: fsys.LineFile{FS: f, Dir: dir, Name: path.Join(dir, current)}}
 	recs, err := s.read(current)
 	if err != nil {
 		return nil, err
@@ -77,14 +78,13 @@ func (s *Store) Add(r Record) error {
 	line = append(line, '\n')
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	name := path.Join(s.dir, current)
 	if s.n >= s.half {
-		if err := s.fs.Rename(name, path.Join(s.dir, previous)); err != nil {
+		if err := s.fs.Rename(s.file.Name, path.Join(s.dir, previous)); err != nil {
 			return err
 		}
 		s.n = 0
 	}
-	if err := fsys.AppendFileSync(s.fs, s.dir, name, line, 0o600); err != nil {
+	if err := s.file.Append(line); err != nil {
 		return err
 	}
 	s.n++
