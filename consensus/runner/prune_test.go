@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -142,6 +143,62 @@ func TestPrunedLogStartsAtTheOldestKeptHeight(t *testing.T) {
 			}
 			if first == 0 {
 				t.Fatal("no segment was removed")
+			}
+		})
+	}
+}
+
+// A process that starts without replaying the log keeps the earlier heights
+// that the log holds: the end of its first height removes none of the last
+// KeepHeights heights.
+func TestStartWithoutReplayKeepsTheEarlierHeights(t *testing.T) {
+	for name, afterHeight10 := range map[string]func(n *tnode){
+		"replay off": func(n *tnode) { n.noReplay = true },
+		"replay refused": func(n *tnode) {
+			// A boundary record that cannot be read, among those of the heights.
+			if _, err := n.log.Append(wal.Record{Format: walFormat, Kind: walRunStart, Body: []byte{1}}); err != nil {
+				n.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newKeys(t, 4)
+			n := newTNode(t, k, 1)
+			// Every boundary record is in a segment of its own.
+			n.walOptions = wal.Options{SegmentBytes: 256, KeepHeights: 4}
+			decide := func(number uint64) {
+				n.importHead(block(t, number, byte(number), k.addrs[(number-9)%4], codec.BlockHash(n.chain.head)).Header)
+			}
+			n.boot()
+			decide(10)
+			afterHeight10(n)
+			decide(11)
+			decide(12)
+			decide(13)
+			n.crash()
+			n.boot()
+			if got := n.r.LastReplay(); got.Replayed || (got.Stopped == "") != n.noReplay {
+				t.Fatalf("replay %+v", got)
+			}
+			decide(14)
+
+			recs, _, err := wal.ReadAll(n.fs, "/wal")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var starts []string
+			for _, rec := range recs {
+				if rec.Kind == walEndHeight || rec.Kind == walRunStart {
+					x, _, err := decodeRunnerBoundary(rec)
+					if err != nil {
+						t.Fatal(err)
+					}
+					starts = append(starts, x.From.String())
+				}
+			}
+			// Height 14 starts twice: at the end of 13 and in the new process.
+			if want := []string{"12", "13", "14", "14", "15"}; !slices.Equal(starts, want) {
+				t.Errorf("the log has the starts of the heights %v, want %v", starts, want)
 			}
 		})
 	}
