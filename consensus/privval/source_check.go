@@ -336,7 +336,7 @@ func sourceProof(before, got publicState, seq *big.Int) (hasFloor uint64, floor 
 		return 0, nil, nil, false
 	}
 	gap := new(big.Int).Sub(seq, got.Floor)
-	if gap.Sign() <= 0 || gap.Cmp(big.NewInt(2)) > 0 || before.HasFloor == 1 && got.Floor.Cmp(before.Floor) < 0 {
+	if gap.Sign() <= 0 || gap.Cmp(big.NewInt(FreeHeights)) > 0 || before.HasFloor == 1 && got.Floor.Cmp(before.Floor) < 0 {
 		return 0, nil, nil, false
 	}
 	return 1, got.Floor, got.start, true

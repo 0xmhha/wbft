@@ -32,7 +32,7 @@ type NodeConfig struct {
 	Network string
 	// Peers are the other nodes.
 	Peers []devnet.Peer
-	// TakeoverGuard sets the sign floor for a key without its sign state.
+	// TakeoverGuard protects a key whose sign state is missing (node.Config).
 	TakeoverGuard bool
 	Logger        *slog.Logger
 }

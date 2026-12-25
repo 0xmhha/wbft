@@ -25,15 +25,22 @@ type VoteGuard interface {
 	// give, for example because a header is missing, is the zero VoteProof: the
 	// vote is refused.
 	ProveVote(n types.Height, kept *int64) VoteProof
+	// Settled is called once, after the vote at height n that settled the state
+	// was stored. The signer does not hold its lock then.
+	Settled(n types.Height)
 }
+
+// FreeHeights is the number of heights at the beginning of a membership at
+// which every validator may sign (VoteProof.Free).
+const FreeHeights = 2
 
 // VoteProof is the answer of a VoteGuard.
 type VoteProof struct {
 	// Complete: no former process signed at n or above. The signer signs,
 	// removes the sign floor and the kept start, and the state is settled.
 	Complete bool
-	// Free: n is one of the first heights of a membership, at which every
-	// validator may sign. The signer signs and the state stays unsettled.
+	// Free: n is one of the first FreeHeights heights of a membership, at which
+	// every validator may sign. The signer signs and the state stays unsettled.
 	Free bool
 	// Mark is, with Free, the height below that membership. It is below n. The
 	// signer raises a missing or lower sign floor to it.

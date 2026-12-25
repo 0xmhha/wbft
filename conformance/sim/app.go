@@ -528,6 +528,9 @@ func (a *app) importBlock(b *types.Block, path string) error {
 	a.chain.insert(b)
 	a.snapshot(b.Header)
 	s.noteDecided(a.n, b)
+	if f := s.probe.imported; f != nil {
+		f(a.n, h)
+	}
 	delete(a.pending, h)
 	if a.n.r != nil && a.n.alive {
 		_ = a.n.ev.Write(eventNewHead(b, path), a.n.stamp())
