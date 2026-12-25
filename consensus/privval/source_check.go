@@ -80,6 +80,9 @@ type sourceLifetimeKey struct {
 // mutex-ordered prefix. It never calls a signer or the runtime state transition
 // helpers. Initial logical state and identity are conditional input witnesses;
 // the atomic-write return does not establish physical filesystem durability.
+// The rules are those of this version: records of an earlier version, which
+// could sign a new vote in a round that it had left, can be reported as
+// inconsistent although nobody changed them.
 func CheckSources(sources []Source, limits SourceLimits) (SourceCheck, error) {
 	report := SourceCheck{Status: "unavailable", Scope: "signer_public_state_on_initial_witness", PhysicalStatus: "unavailable"}
 	unavailable := func(reason string) (SourceCheck, error) {

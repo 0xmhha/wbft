@@ -1360,9 +1360,28 @@ stands still until a node that stored its block is back. So keep the log
 together with the sign state, and do not change such an option while a height
 takes longer than usual.
 
-Without `cancel_stale_retries` a validator can send a ROUND-CHANGE for a later
-round at the start of a height, from a retry that was queued before the new
-head. It then votes at that height from that round on.
+Without `cancel_stale_retries` a validator that lost nothing can meet the
+second rule. It waits in a later round of a height, and its retry timer expires
+just before it gets the block from another node. It then enters the new height
+in round 0 and sends a ROUND-CHANGE for that later round, so it votes at the new
+height from that round on. If the others need its vote, the height waits. F+1
+such ROUND-CHANGEs take the others to the round at once, but only when it is at
+most ten rounds ahead: a ROUND-CHANGE for a higher round is dropped and not
+sent again. In the simulator, three of four validators got a block in the same
+round while such a retry was queued. After round 10 the next height took 2
+seconds. After round 11 it took 68 minutes, or 96 seconds with a limit of 10
+seconds for the round timeout. With the option it took 2 seconds. With one such
+validator and another one away, the wait grows with the round: 62 seconds after
+round 5 and 34 minutes after round 10, without the limit.
+
+A program that drives the core with its own runner needs `reset_height_state`
+as well if its `Env.Head` can be ahead of the last `NewHead` input: a round
+timeout or F+1 ROUND-CHANGEs of the last height then have the same effect. The
+runner of this module changes the head only with that input.
+
+`privval.CheckSources` applies the rules of its own version. It can report the
+records of an earlier version as inconsistent although nobody changed them: a
+validator of that version could vote in a round that it had left.
 
 ### Sign state with missing votes
 
