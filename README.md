@@ -268,6 +268,7 @@ make lint            # golangci-lint, coredet, heightlow and the dependency allo
 make lint-negative   # proves the lint rules reject violating code
 make sim             # simulation tests (WBFT_SIM_SEEDS seeds per scenario)
 make sim-full        # the scenario bundle with 10000 seeds per scenario
+make sim-profiles    # improved and mixed nodes with 10000 seeds per scenario
 make faults          # crashes at every fault point (build tag wbft_faults)
 ```
 
@@ -533,6 +534,9 @@ execution evidence before fitting. Legacy miner queues require a separate model.
 
 ```sh
 WBFT_SIM_SEEDS=100 go test -run TestBundle ./conformance/sim/
+# The scenarios without a faulty validator, with the improved options on
+# all nodes and on half of them; -v prints the counts and what is not covered:
+WBFT_SIM_SEEDS=100 go test -run TestProfiles -v ./conformance/sim/
 go test -tags wbft_faults -run TestCrashAtFaultPoints ./conformance/sim/
 go test -run TestReplayDeterminism ./conformance/stepdriver/
 # Replay one node journal of a simulator export:

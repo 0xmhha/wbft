@@ -20,6 +20,7 @@ import (
 	"github.com/0xmhha/wbft/consensus/runner"
 	"github.com/0xmhha/wbft/crypto/bls"
 	"github.com/0xmhha/wbft/crypto/ecdsa"
+	"github.com/0xmhha/wbft/internal/fsys"
 	"github.com/0xmhha/wbft/observe/event/schema"
 	"github.com/0xmhha/wbft/observe/logcat"
 	"github.com/0xmhha/wbft/types"
@@ -306,6 +307,11 @@ type Output struct {
 	// JournalDir receives one directory per node with its message journal
 	// and chain.rlp, the longest chain of the run.
 	JournalDir string
+	// RejectionsDir receives one directory per node, named as in
+	// JournalDir, with the files of its rejection store
+	// (observe/rejection). The directory of a node that refused no block
+	// is empty.
+	RejectionsDir string
 }
 
 // Violation is a failed property.
@@ -343,6 +349,7 @@ type Result struct {
 	LockChecks        int                                 // restored locks compared after a crash
 	Damaged           int                                 // disk faults applied
 	Journals          map[types.Address]map[string][]byte // journal files per node
+	Rejections        map[types.Address]map[string][]byte // rejection files per node
 	Events            map[string][]byte                   // event files by name
 	SimTime           time.Duration
 }
@@ -379,17 +386,8 @@ func writeOutput(out Output, res *Result) error {
 		}
 	}
 	if out.JournalDir != "" {
-		for _, a := range sortedAddrs(res.Journals) {
-			dir := filepath.Join(out.JournalDir, fmt.Sprintf("%x", a[:]))
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return err
-			}
-			files := res.Journals[a]
-			for _, name := range sortedKeys(files) {
-				if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o600); err != nil {
-					return err
-				}
-			}
+		if err := writeNodeFiles(out.JournalDir, res.Journals); err != nil {
+			return err
 		}
 		chain, err := EncodeChain(res.Chain)
 		if err != nil {
@@ -399,7 +397,36 @@ func writeOutput(out Output, res *Result) error {
 			return err
 		}
 	}
+	if out.RejectionsDir != "" {
+		return writeNodeFiles(out.RejectionsDir, res.Rejections)
+	}
 	return nil
+}
+
+// writeNodeFiles writes the files of each node to its directory in dir.
+func writeNodeFiles(dir string, nodes map[types.Address]map[string][]byte) error {
+	for _, a := range sortedAddrs(nodes) {
+		dir := filepath.Join(dir, fmt.Sprintf("%x", a[:]))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		files := nodes[a]
+		for _, name := range sortedKeys(files) {
+			if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// dumpFiles returns the files in dir of m by name.
+func dumpFiles(m *fsys.Mem, dir string) map[string][]byte {
+	files := map[string][]byte{}
+	for name, data := range m.Dump(dir) { //wbft:unordered result is a map
+		files[filepath.Base(name)] = data
+	}
+	return files
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -931,7 +958,8 @@ func (s *simulation) checkEvents() {
 func (s *simulation) result() *Result {
 	s.checkEvents()
 	res := &Result{Rounds: s.rounds, Violations: s.viol, Crashes: s.crashes, Replays: s.replays, Refinalize: s.refinal, Refusals: s.refused,
-		LockChecks: s.locks, Damaged: s.damaged, Evidence: s.evidence, Journals: map[types.Address]map[string][]byte{}, Events: map[string][]byte{}, SimTime: s.l.c.Mono()}
+		LockChecks: s.locks, Damaged: s.damaged, Evidence: s.evidence, Journals: map[types.Address]map[string][]byte{},
+		Rejections: map[types.Address]map[string][]byte{}, Events: map[string][]byte{}, SimTime: s.l.c.Mono()}
 	res.LightChecks = append([]LightCheck(nil), s.lightChecks...)
 	for i := uint64(0); ; i++ {
 		b := s.decBlock[i]
@@ -947,11 +975,8 @@ func (s *simulation) result() *Result {
 			_ = n.jw.Sync()
 		}
 		res.Heads = append(res.Heads, n.head())
-		files := map[string][]byte{}
-		for name, data := range n.fs.Dump(journalDir) { //wbft:unordered result is a map
-			files[filepath.Base(name)] = data
-		}
-		res.Journals[n.v.address] = files
+		res.Journals[n.v.address] = dumpFiles(n.fs, journalDir)
+		res.Rejections[n.v.address] = dumpFiles(n.app.rejectionsFS, rejectionsDir)
 		for name, data := range n.eventFiles { //wbft:unordered result is a map
 			res.Events[name] = data.Bytes()
 		}

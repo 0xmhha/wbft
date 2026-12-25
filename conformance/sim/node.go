@@ -30,6 +30,8 @@ const (
 	walDir     = "/node/wal"
 	privvalDir = "/node/privval"
 	journalDir = "/node/journal"
+
+	rejectionsDir = "/node/rejections"
 )
 
 // crashSignal is the panic value of a fault point that crashes a node.
