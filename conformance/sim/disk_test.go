@@ -60,7 +60,7 @@ func TestDiskFaults(t *testing.T) {
 
 // A node that restarts without its sign state and write-ahead log and with
 // the takeover guard sets the sign floor at head + 1: it signs nothing at
-// that height (sign_floor_skip) and joins from the next one.
+// that height (sign_floor_skip). When it joins again: TestGuardSilence.
 func TestTakeoverGuard(t *testing.T) {
 	for seed := int64(0); seed < int64(seedCount(t, 4)); seed++ {
 		r := seedRand(seed, 98)

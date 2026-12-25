@@ -85,8 +85,9 @@ type NodeSpec struct {
 	NextHeight *runner.NextHeightLimits `json:",omitempty"`
 	// ClockSkew moves the node's wall clock.
 	ClockSkew time.Duration
-	// TakeoverGuard sets the sign floor at start when the sign state is
-	// empty and the head is above genesis.
+	// TakeoverGuard is the takeover guard of the node (node.Config): without a
+	// complete sign state it signs only at the first heights of a membership
+	// and above blocks from after its start.
 	TakeoverGuard bool
 	// WALSegmentBytes is the segment size of the write-ahead log (default
 	// 256 KiB).
@@ -511,6 +512,10 @@ type probe struct {
 	lostBlock   func(from, dst *node, b *types.Block) bool
 	// walReads returns the observer of the restore of a node that starts.
 	walReads func(n *node) runner.WALReadSourceObserver
+	// imported sees every block that becomes the head of a node.
+	imported func(n *node, h uint64)
+	// finished replaces the stop height of the scenario.
+	finished func() bool
 }
 
 type verificationKey struct {
@@ -861,6 +866,9 @@ func (s *simulation) pumpAll() {
 
 // done reports whether every running honest node reached the stop height.
 func (s *simulation) done() bool {
+	if f := s.probe.finished; f != nil {
+		return f()
+	}
 	if s.sc.Until.Height == 0 {
 		return false
 	}

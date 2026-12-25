@@ -160,7 +160,8 @@ Milestone **W3a (node and application interface)** is in progress:
   response types and the error values.
 - `node`: the node assembly. `Start` reads the application's `Info`, parses
   and checks the chain configuration, opens the write-ahead log and the sign
-  state, sets the sign floor of a taken-over key (`TakeoverGuard`; without
+  state, guards a key without its sign record (`TakeoverGuard`, see "Sign
+  state with missing votes": it sets the sign floor above the head; without
   it a floor no signature followed is cleared, and `NODE_START.sign_floor`
   reports `set`, `kept` or `cleared`), runs the
   start-up handshake with the application head (finalizing a decided block
@@ -537,6 +538,8 @@ WBFT_SIM_SEEDS=100 go test -run TestBundle ./conformance/sim/
 # The scenarios without a faulty validator, with the improved options on
 # all nodes and on half of them; -v prints the counts and what is not covered:
 WBFT_SIM_SEEDS=100 go test -run TestProfiles -v ./conformance/sim/
+# Validators that lose their sign state or stop in the first heights:
+WBFT_SIM_SEEDS=300 go test -timeout 0 -run TestGuard -v ./conformance/sim/
 go test -tags wbft_faults -run TestCrashAtFaultPoints ./conformance/sim/
 go test -run TestReplayDeterminism ./conformance/stepdriver/
 # Replay one node journal of a simulator export:
@@ -1333,7 +1336,9 @@ the field.
 A sign state protects a key only when it holds the votes of that key. A
 process that starts without the file of a former process with the same key
 does not know at which heights that process signed. `privval.Options.Guard`
-takes a `privval.VoteGuard` for this case. The node does not set one yet.
+takes a `privval.VoteGuard` for this case. A node with `TakeoverGuard` sets the
+guard of `internal/signguard`, which reads the headers of the chain and the
+clock.
 
 With a guard, a state without a signature is unsettled: the signer signs only
 what the guard proves from the chain. It refuses every other vote with
@@ -1342,11 +1347,13 @@ nothing. The guard gives one of two proofs:
 
 - No former process signed at the height or above. The signer signs, and the
   state is settled: it is never restricted again, and the guard is not called
-  again.
-- The height is one of the first heights of the validator's membership, at
-  which every validator may sign. The signer signs and the state stays
-  unsettled. The same write raises the sign floor to the height below the
-  membership and keeps the start of the process.
+  again. The proof is a parent block from more than ten seconds
+  (`signguard.Margin`) after the start of the process, or a membership whose
+  second block is from no more than ten seconds before that start.
+- The height is one of the first two heights (`privval.FreeHeights`) of the
+  validator's membership, at which every validator may sign. The signer signs
+  and the state stays unsettled. The same write raises the sign floor to the
+  height below the membership and keeps the start of the process.
 
 A later process counts from the kept start when it is earlier than its own,
 because everything that the key signed after it is in the file. Start a
@@ -1355,6 +1362,28 @@ kept too and lets a later process sign too early. A state with a
 signature and without a kept start is settled, so files of versions without a
 guard are read as before. `ClearSignFloor` also removes the floor and the kept
 start of an unsettled state with a signature, which settles it without a proof.
+
+**What an operator sees.** A new network starts as before, also when its
+validators start apart. A validator that comes back without its file is silent
+for about twelve seconds, which is ten or eleven heights with blocks every
+second, and longer when its clock is ahead or the configuration allows blocks
+from the future. It logs `not signing yet` at the first refused vote and
+`signing from here on` when the state is settled; each skipped height is a
+HEALTH record `sign_floor_skip`, and `wbft_privval_refusals_total` counts the
+votes. The other validators go on as long as they are a quorum.
+
+When more validators lost their files at the same time than the quorum can
+miss, the network stands still, because no new block proves anything. Make sure
+that no former process of these validators runs, start as many of them with
+`TakeoverGuard` off as the quorum needs, and switch it on again as soon as the
+chain goes on. Without the guard such a validator may sign twice at a height
+that its former process signed; the node logs a warning at every start.
+
+**What it does not cover.** The first two heights of a membership and the
+votes of its first ten seconds (twenty, when the clocks differ by ten); a former
+process that still runs; clocks that differ by more than ten seconds; and an
+older copy of the file, which looks complete. Do not bring back an older copy of
+the file: start without it instead.
 
 **Downgrade.** The file has format 3 as long as it has a kept start, and its
 former format again once the state is settled. A version without the guard does

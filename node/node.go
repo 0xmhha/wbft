@@ -23,6 +23,7 @@ import (
 	"github.com/0xmhha/wbft/consensus/wal"
 	"github.com/0xmhha/wbft/crypto/ecdsa"
 	"github.com/0xmhha/wbft/internal/fsys"
+	"github.com/0xmhha/wbft/internal/signguard"
 	"github.com/0xmhha/wbft/mempool"
 	"github.com/0xmhha/wbft/observe/event"
 	"github.com/0xmhha/wbft/observe/evidence"
@@ -1006,8 +1007,9 @@ func (n *Node) loadSignerKey() ([]byte, error) {
 	return key, nil
 }
 
-// openSigner opens sign state and applies the takeover floor. A non-nil key
-// is the exact read-only key used by the selected startup preflight.
+// openSignerWithProfile opens the sign state with the takeover guard and applies
+// the takeover floor. A non-nil key is the exact read-only key used by the
+// selected startup preflight.
 func (n *Node) openSignerWithProfile(head *types.Header, key []byte, inspected *privval.StateSnapshot) error {
 	dir := filepath.Join(n.cfg.DataDir, privvalDir)
 	if inspected == nil {
@@ -1031,9 +1033,17 @@ func (n *Node) openSignerWithProfile(head *types.Header, key []byte, inspected *
 		o := n.d.Diagnostics
 		options.Sources = &privval.SourceOptions{Namespace: rec.CaptureRun(), Records: o.SignerRecords, Bytes: o.SignerBytes, Observe: rec.observeSigner}
 	}
+	if n.cfg.TakeoverGuard {
+		k, err := ecdsa.PrivateKeyFromBytes(key)
+		if err != nil {
+			return refuse("signing key: %v", err)
+		}
+		options.Guard = signguard.New(signguard.Options{Self: ecdsa.Address(k), Config: n.chainCfg, Header: n.d.App.HeaderByNumber,
+			ValidatorsAt: n.view.ValidatorsAt, Now: n.clock.Now, Mono: n.clock.Mono, Log: n.log})
+	}
 	var s *privval.FileSigner
 	if inspected != nil {
-		s, err = inspected.OpenKeySignerWithBLS(key, blsKey, options.Faults, options.Sources)
+		s, err = inspected.OpenKeySignerWithOptions(options, key)
 	} else {
 		s, err = privval.NewKeySignerWithOptions(options, key, filepath.Join(dir, stateFile))
 	}
@@ -1047,6 +1057,7 @@ func (n *Node) openSignerWithProfile(head *types.Header, key []byte, inspected *
 		n.floor, n.floorState = &h, "kept"
 	}
 	if !n.cfg.TakeoverGuard {
+		n.log.Warn("the takeover guard is off: without the record of its signatures this validator may sign twice at heights that a former process with the same key signed; switch the guard on again as soon as the chain goes on")
 		// Without the guard a floor that no signature followed is cleared
 		// (consensus-core.md 10.5 3.): the way to restart a network that a
 		// takeover of more than F validators halted (node-compat.md 4.4).
