@@ -152,6 +152,56 @@ func TestSecondProposalWithAnOldSignState(t *testing.T) {
 	}
 }
 
+// A core that replayed its log to the end can still ask for a vote that only the
+// signer refuses: a retry that was queued before the new head sent a
+// ROUND-CHANGE for a later round, and then the proposal of round 0 arrives. The
+// options with a log of their own start in another way.
+func TestVoteAfterACompleteReplayWithAnOldSignState(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		set  func(n *tnode)
+	}{
+		{"default", func(n *tnode) {}},
+		{"defer_validator_start", func(n *tnode) { n.opts.Improvements = n.opts.Improvements.With(consensus.DeferValidatorStart) }},
+		{"roundChangeDomain", (*tnode).useRoundChangeDomain},
+	} {
+		for _, state := range []string{"intact", "older copy", "missing"} {
+			t.Run(tt.name+"/"+state, func(t *testing.T) {
+				k := newKeys(t, 4)
+				n := newTNode(t, k, 3)
+				n.noJournal = true
+				tt.set(n)
+				n.boot()
+				old := n.fs.Dump("/pv")
+				n.advance(2 * time.Second)
+				n.clock.advance(n.clock.now + 2*time.Second)
+				if !n.r.timers.pending() {
+					t.Fatal("no queued retry")
+				}
+				head := block(t, 10, 1, k.addrs[1], codec.BlockHash(n.chain.head)).Header
+				n.importHead(head)
+				n.crash()
+				switch state {
+				case "older copy":
+					n.replaceSignState(old)
+				case "missing":
+					n.replaceSignState(nil)
+				}
+				n.boot()
+				if v := n.r.Vars().View; !n.r.LastReplay().Replayed || v.Cmp(view(11, 0)) != 0 {
+					t.Fatalf("at %s/%s, replay %+v", v.Sequence, v.Round, n.r.LastReplay())
+				}
+				n.net.sent, n.refused = nil, nil
+				p := slices.Index(k.addrs, n.r.Vars().Proposer)
+				n.deliver(p, codec.CodePreprepare, k.preprepare(t, p, view(11, 0), block(t, 11, 1, k.addrs[p], codec.BlockHash(head))))
+				if want := []uint64{uint64(codec.CodePrepare)}; !slices.Equal(n.refused, want) || len(n.net.own(codec.CodePrepare)) != 0 {
+					t.Errorf("refused %x, want %x", n.refused, want)
+				}
+			})
+		}
+	}
+}
+
 // A validator that starts again at round 0 of the height signs with an older
 // copy of its sign state, or without it, what it signs with the intact one.
 func TestVotesWithAnOldSignState(t *testing.T) {

@@ -190,6 +190,7 @@ func TestVotesOfTheLogThatCount(t *testing.T) {
 	refusal := encodeOwn(ownRec{Code: uint64(codec.CodePrepare), Refused: 1, Seq: requests[1].Msg.View.Sequence.Big(), Round: requests[1].Msg.View.Round.Big()})
 	other := encodeOwn(ownRec{Code: uint64(codec.CodePrepare), Payload: k.sign(t, 1, requests[1].Msg, nil)})
 	broken := wal.Record{Format: walFormat, Kind: walOwnMsg, Body: []byte{1}}
+	lost := s.none.d.Signer
 	for _, tt := range []struct {
 		name string
 		open uint64
@@ -201,8 +202,11 @@ func TestVotesOfTheLogThatCount(t *testing.T) {
 		{"ended height", 11, s.log, false},
 		{"no own vote", 10, []wal.Record{refusal, broken, other}, false},
 	} {
-		if got := s.none.votesMissedBySigner(types.HeightFromUint64(tt.open), tt.log); (got != nil) != tt.want {
-			t.Errorf("%s: votes %t", tt.name, got != nil)
+		for _, signer := range []privval.Signer{lost, plainSigner{lost}} {
+			s.none.d.Signer = signer
+			if got := s.none.votesMissedBySigner(types.HeightFromUint64(tt.open), tt.log); (got != nil) != tt.want {
+				t.Errorf("%s, signer %T: votes %t", tt.name, signer, got != nil)
+			}
 		}
 	}
 }

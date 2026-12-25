@@ -1439,7 +1439,12 @@ miss, the network stands still, because no new block proves anything. Make sure
 that no former process of these validators runs, start as many of them with
 `TakeoverGuard` off as the quorum needs, and switch it on again as soon as the
 chain goes on. Without the guard such a validator may sign twice at a height
-that its former process signed; the node logs a warning at every start.
+that its former process signed; the node logs a warning at every start. The
+votes in its write-ahead log still count: after a COMMIT there, a validator that
+lost its lock refuses every ROUND-CHANGE of the height, with or without the
+guard. Do not remove the log to get around this, because the validator could
+then sign a second block. Start a node that stored the block of the height
+instead.
 
 **What it does not cover.** The first two heights of a membership and the
 votes of its first ten seconds (twenty, when the clocks differ by ten); a former

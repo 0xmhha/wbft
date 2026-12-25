@@ -23,22 +23,27 @@ func loggedVote(rec wal.Record) *codec.Message {
 }
 
 // votesMissedBySigner returns the own votes that the log holds from the open
-// height on, unless the signer holds them all: then it returns nil, and the
-// signer answers alone. A signer that cannot tell gets them too, because they
-// refuse nothing that it signs with all its votes.
+// height on. It returns nil without one, or if the signer holds them all: then
+// the signer answers alone. A signer that cannot tell gets them too, because
+// they refuse nothing that it signs with all its votes.
 //
-// A core that replays the log to its end does not vote twice. A core that
-// starts anew, for example after a replay that stopped, is at round 0 and does
-// not know its votes, and an older copy of the sign state does not either.
+// A core relies on the signer to refuse votes. One that starts anew, for example
+// after a replay that stopped, is at round 0 and does not know its votes. One
+// that replayed the log to its end can still ask for a vote in a round that it
+// left. An older copy of the sign state does not know these votes either.
 func (r *Runner) votesMissedBySigner(open types.Height, records []wal.Record) *privval.Votes {
 	if r.d.Signer == nil {
 		return nil
 	}
 	v := privval.NewVotes(r.d.Signer.Address(), r.cfg.Core.RoundChangeDomain)
+	found := false
 	for _, rec := range records {
-		if m := loggedVote(rec); m != nil && m.View.Sequence.Cmp(open) >= 0 {
-			v.Add(m)
+		if m := loggedVote(rec); m != nil && m.View.Sequence.Cmp(open) >= 0 && v.Add(m) {
+			found = true
 		}
+	}
+	if !found {
+		return nil
 	}
 	if s, ok := r.d.Signer.(interface{ Misses(*privval.Votes) bool }); ok {
 		if !s.Misses(v) {

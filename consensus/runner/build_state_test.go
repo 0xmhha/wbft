@@ -74,6 +74,20 @@ func (n *tnode) enter(b *types.Block) {
 	}
 }
 
+// useRoundChangeDomain selects the chain rule of this name from height 10 on.
+func (n *tnode) useRoundChangeDomain() {
+	n.t.Helper()
+	config, err := types.ParseChainConfig([]byte(`{"chainId":7,"anzeon":{"wbft":{"requestTimeoutSeconds":2,"blockPeriodSeconds":1,"epochLength":10,"proposerPolicy":0}},"wbftRules":{"consensusRules":{"roundChangeDomain":10}}}`))
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	rule, err := types.DomainForConfig(config, types.Hash{1})
+	if err != nil || rule == nil {
+		n.t.Fatal("no round-change domain", err)
+	}
+	n.opts.Config, n.opts.RoundChangeDomain = config, rule
+}
+
 // epochNode is validator 1 at height 11, the first height after an epoch
 // block that changed the order of the validators. Its block 11, which it
 // returns with the validator set of the height, is decided with its own votes
@@ -84,15 +98,7 @@ func epochNode(t *testing.T, domain bool, voters ...int) (*tnode, *validator.Set
 	n := newTNode(t, k, 1)
 	n.noJournal = true
 	if domain {
-		config, err := types.ParseChainConfig([]byte(`{"chainId":7,"anzeon":{"wbft":{"requestTimeoutSeconds":2,"blockPeriodSeconds":1,"epochLength":10,"proposerPolicy":0}},"wbftRules":{"consensusRules":{"roundChangeDomain":10}}}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		rule, err := types.DomainForConfig(config, types.Hash{1})
-		if err != nil || rule == nil {
-			t.Fatal("no round-change domain", err)
-		}
-		n.opts.Config, n.opts.RoundChangeDomain = config, rule
+		n.useRoundChangeDomain()
 	}
 	n.boot()
 	t.Cleanup(func() { closeValidatorHistoryNode(t, n) })
