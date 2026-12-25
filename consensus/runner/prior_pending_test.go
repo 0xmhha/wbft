@@ -66,7 +66,7 @@ func TestBindPriorHeadRetainsPendingAcrossRotation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		events = &eventLog{}
+		events = newEventLog(t)
 		r, err = New(cfg, Deps{Chain: chain, App: &fakeApp{}, Clock: clock, WAL: log, Events: events, Rand: func(int) int { return 0 }})
 		if err != nil {
 			t.Fatal(err)
