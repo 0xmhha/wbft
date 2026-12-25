@@ -37,4 +37,8 @@
 // a queued Offer does not imply dedup or core acceptance. Missing, incomplete or
 // refused changes return ErrMessageSelection with retained results and output.
 // Nil and empty MessageChanges preserve existing execution and random draws.
+//
+// Output.RejectionsDir receives the rejection store of every node, with the
+// paths, steps and classes that a node and its application record. The store
+// is durable: it keeps the records of all runs of a restarted node.
 package sim

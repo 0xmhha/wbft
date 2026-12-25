@@ -15,7 +15,9 @@ import (
 	"github.com/0xmhha/wbft/codec/rlp"
 	"github.com/0xmhha/wbft/consensus"
 	"github.com/0xmhha/wbft/crypto/keccak"
+	"github.com/0xmhha/wbft/internal/fsys"
 	"github.com/0xmhha/wbft/observe/event"
+	"github.com/0xmhha/wbft/observe/rejection"
 	"github.com/0xmhha/wbft/types"
 	"github.com/holiman/uint256"
 )
@@ -73,11 +75,20 @@ type app struct {
 	// importing is set while a reported commit import is in flight; a clean
 	// stop waits for it as the runner refuses to discard the commit call.
 	importing bool
+	// rejections is the node's store of refused proposals and failed
+	// imports. It is durable, as the chain is.
+	rejections   *rejection.Store
+	rejectionsFS *fsys.Mem
 }
 
 func newApp(n *node) *app {
 	a := &app{n: n, chain: newMemChain(n.s.genesis), snaps: map[types.Hash]*source.AuthoritySnapshot{},
-		bad: map[types.Hash]bool{}, local: map[types.Hash]bool{}, failed: map[types.Hash]bool{}, pending: map[uint64]*types.Block{}}
+		bad: map[types.Hash]bool{}, local: map[types.Hash]bool{}, failed: map[types.Hash]bool{}, pending: map[uint64]*types.Block{},
+		rejectionsFS: fsys.NewMem()}
+	var err error
+	if a.rejections, err = rejection.Open(a.rejectionsFS, rejectionsDir, rejection.Options{}); err != nil {
+		panic(err) // the file system is in memory and empty
+	}
 	switch n.spec.BuildQueuePolicy {
 	case BuildQueueSerial:
 		a.serial = newSerialBuilder(a)
@@ -152,11 +163,56 @@ func (a *app) ValidatorsAt(n types.Height, parent types.Hash) (*validator.Set, e
 // ValidateProposal implements runner.Chain. A block that fails execution is
 // recorded as bad.
 func (a *app) ValidateProposal(b *types.Block) (time.Duration, error) {
+	return a.validateProposal(b, "preprepare")
+}
+
+// ValidateRoundProposal implements consensus.RoundProposalValidator: the
+// check of a local prepared candidate, which came in no PRE-PREPARE.
+func (a *app) ValidateRoundProposal(b *types.Block) (time.Duration, error) {
+	return a.validateProposal(b, "local_reproposal")
+}
+
+func (a *app) validateProposal(b *types.Block, path string) (time.Duration, error) {
 	d, err := header.VerifyProposal(a.env(), b)
 	if errors.Is(err, errPoison) {
 		a.bad[codec.BlockHash(b.Header)] = true
 	}
+	if err != nil && !errors.Is(err, header.ErrFutureBlock) {
+		var step, class string
+		if se := (*header.StepError)(nil); errors.As(err, &se) {
+			step, class = se.Step, se.Class
+		}
+		a.reject(b, path, step, class)
+	}
 	return d, err
+}
+
+// reject writes the record that a node keeps of a refused proposal or of a
+// block that failed import.
+func (a *app) reject(b *types.Block, path, step, class string) {
+	if err := a.rejections.Add(rejection.Record{Number: b.Header.Number.String(), Hash: codec.BlockHash(b.Header).Hex(),
+		Step: step, Class: class, Path: path, Time: a.n.clock.Now()}); err != nil {
+		panic(err) // the file system is in memory and takes every write
+	}
+}
+
+// importError returns the step and the class that an application reports
+// for a failed import. A failure of the node itself is temporary: one of a
+// local cause, and the failed write of a block that the node built
+// (recorded is false). Only the import of a decided block has a step here.
+func importError(path string, local, recorded bool) (step, class string) {
+	class = "invalid"
+	if local || !recorded {
+		class = "temporary"
+	}
+	switch {
+	case path != event.PathSealedLocally:
+	case recorded:
+		step = "import"
+	default:
+		step = "cached execution"
+	}
+	return step, class
 }
 
 // IsBadBlock implements runner.Chain. A node with ignore_local_bad_blocks
@@ -421,6 +477,8 @@ func (a *app) importBlock(b *types.Block, path string) error {
 			// What a node records for an application's OnImportFailed.
 			_ = a.n.ev.Write(event.Record{Kind: event.ImportFail, Fields: map[string]any{"number": b.Header.Number.String(),
 				"hash": "0x" + hex.EncodeToString(codec.BlockHash(b.Header).Bytes()), "path": path, "recorded_bad": recorded}}, a.n.stamp())
+			step, class := importError(path, local, recorded)
+			a.reject(b, path, step, class)
 		}
 		return errImportFail
 	}
