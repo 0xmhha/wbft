@@ -1,7 +1,9 @@
 package rejection
 
 import (
+	"errors"
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/0xmhha/wbft/internal/fsys"
@@ -41,5 +43,71 @@ func TestStore(t *testing.T) {
 	add(s, 7) // rotates: 5, 6 | 7
 	if all, _ := s.Range(big.NewInt(0), big.NewInt(100)); len(all) != 3 || all[0].Number != "5" || all[2].Number != "7" {
 		t.Fatalf("after a reopen %+v", all)
+	}
+}
+
+// TestStoreAfterPowerLoss loses the power after each record, before and after a
+// new file replaces the full one: every record that Add stored is still there.
+func TestStoreAfterPowerLoss(t *testing.T) {
+	for last := int64(1); last <= 7; last++ {
+		f := fsys.NewMem()
+		s, err := Open(f, "/rej", Options{MaxRecords: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n := int64(1); n <= last; n++ {
+			if err := s.Add(Record{Number: big.NewInt(n).String(), Step: "P3"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := s.Range(big.NewInt(0), big.NewInt(100))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Crash(nil)
+		if s, err = Open(f, "/rej", Options{MaxRecords: 4}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Range(big.NewInt(0), big.NewInt(100)); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%d records: %+v after the power loss, %+v before; %v", last, got, want, err)
+		}
+	}
+}
+
+// noDirSync is a file system whose directory syncs fail.
+type noDirSync struct{ *fsys.Mem }
+
+var errDirSync = errors.New("directory sync failed")
+
+func (noDirSync) SyncDir(string) error { return errDirSync }
+
+// TestStoreFailedDirectorySync checks that Add reports a failed directory sync,
+// for the first file and for the one after a rename, and that the full file stays.
+func TestStoreFailedDirectorySync(t *testing.T) {
+	m, o := fsys.NewMem(), Options{MaxRecords: 2} // one record for each file
+	add := func(f fsys.FS) error {
+		t.Helper()
+		s, err := Open(f, "/rej", o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Add(Record{Number: "1"})
+	}
+	if err := add(noDirSync{m}); !errors.Is(err, errDirSync) {
+		t.Errorf("the first file: %v", err)
+	}
+	if err := add(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := add(noDirSync{m}); !errors.Is(err, errDirSync) {
+		t.Errorf("after a rename: %v", err)
+	}
+	m.Crash(nil)
+	s, err := Open(m, "/rej", o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Range(big.NewInt(0), big.NewInt(9)); err != nil || len(got) != 1 {
+		t.Errorf("%+v after a crash, %v; want the record that was stored", got, err)
 	}
 }

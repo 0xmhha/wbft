@@ -2,8 +2,10 @@ package fsys
 
 import (
 	"bytes"
+	"errors"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -96,5 +98,60 @@ func TestAtomicWrite(t *testing.T) {
 		if len(names) != 1 {
 			t.Fatalf("entries: %v", names)
 		}
+	}
+}
+
+// watched calls dir before each directory sync, which fails with its error.
+type watched struct {
+	*Mem
+	dir func() error
+}
+
+func (w watched) SyncDir(name string) error {
+	if err := w.dir(); err != nil {
+		return err
+	}
+	return w.Mem.SyncDir(name)
+}
+
+// TestAppendFileSync checks that the directory is synced while a new file is
+// still empty and only then, that a failed directory sync is reported and leaves
+// the file empty, and that the next call syncs the directory.
+func TestAppendFileSync(t *testing.T) {
+	m, syncs, failed := NewMem(), 0, errors.New("directory sync failed")
+	fail := true
+	fs := watched{Mem: m, dir: func() error {
+		syncs++
+		if b, err := m.ReadFile("/d/f"); err != nil || len(b) != 0 {
+			t.Errorf("the directory is synced when the file has %q, %v", b, err)
+		}
+		if fail {
+			return failed
+		}
+		return nil
+	}}
+	_ = m.MkdirAll("/d", 0o700)
+	add := func(s string) error { return AppendFileSync(fs, "/d", "/d/f", []byte(s), 0o600) }
+	if err := add("a"); !errors.Is(err, failed) {
+		t.Fatalf("a failed directory sync returns %v", err)
+	}
+	fail = false
+	for _, s := range []string{"b", "c"} {
+		if err := add(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Crash(nil)
+	if b, err := m.ReadFile("/d/f"); err != nil || string(b) != "bc" || syncs != 2 {
+		t.Fatalf("%q after a crash, %v, %d directory syncs; want bc and 2", b, err, syncs)
+	}
+	name := t.TempDir() + "/f"
+	for range 2 {
+		if err := AppendFileSync(OS{}, filepath.Dir(name), name, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, err := os.ReadFile(name); err != nil || string(b) != "xx" {
+		t.Fatalf("%q, %v", b, err)
 	}
 }

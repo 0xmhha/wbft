@@ -150,3 +150,28 @@ func WriteFileAtomic(fsys FS, dir, name string, data []byte, perm fs.FileMode) e
 	}
 	return fsys.SyncDir(dir)
 }
+
+// AppendFileSync appends data to name, creating it, and syncs it. An empty file
+// can be new, also in the place of one that was renamed just before. Then it
+// syncs the directory first, so that the new name and the rename are durable
+// before the file takes data. After an error the data can be in the file or not.
+func AppendFileSync(fsys FS, dir, name string, data []byte, perm fs.FileMode) error {
+	f, err := fsys.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, perm)
+	if err != nil {
+		return err
+	}
+	size, err := f.Size()
+	if err == nil && size == 0 {
+		err = fsys.SyncDir(dir)
+	}
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
