@@ -1,7 +1,7 @@
 # Developer shortcuts; CI runs the same commands (.github/workflows).
 export CGO_ENABLED := 1
 
-.PHONY: all build test lint coredet heightlow deps lint-negative tools adapter tracegen headerscan chainfetch sim sim-full faults replay devnet
+.PHONY: all build test lint coredet heightlow deps lint-negative tools adapter tracegen headerscan chainfetch sim sim-full sim-profiles faults replay devnet
 
 all: build test lint
 
@@ -60,6 +60,11 @@ sim:
 
 sim-full:
 	WBFT_SIM_SEEDS=10000 go test -count=1 -timeout 0 -run TestBundle -v ./conformance/sim/
+
+# The scenarios without a faulty validator with the improvements enabled on
+# all nodes and on half of them.
+sim-profiles:
+	WBFT_SIM_SEEDS=10000 go test -count=1 -timeout 0 -run '^TestProfiles$$' -v ./conformance/sim/
 
 faults:
 	go test -count=1 -tags wbft_faults -run TestCrashAtFaultPoints -v ./conformance/sim/
