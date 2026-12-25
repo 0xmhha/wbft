@@ -103,6 +103,7 @@ func (r *Runner) startValidatorHistory(head *types.Header) error {
 		return err
 	}
 	r.validatorHistory, r.validatorWrite = w, w.append
+	r.missedVotes = r.votesMissedBySigner(head.Number.AddUint64(1), records)
 	defer func() {
 		if r.Halted() != nil {
 			_ = w.abort(r.Halted())

@@ -39,6 +39,7 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 	r.env = &liveEnv{r: r, head: head}
 	from := head.Number.AddUint64(1)
 	r.validatorHistory, r.validatorWrite = nil, nil
+	r.missedVotes = nil
 	if functionalHistorySelected(r.cfg.Core) && r.d.WAL != nil {
 		return r.startValidatorHistory(head)
 	}
@@ -51,6 +52,7 @@ func (r *Runner) startEngine(_ context.Context, head *types.Header) (startErr er
 			}
 		}
 		r.noteHeights(records, positions)
+		r.missedVotes = r.votesMissedBySigner(from, records)
 	}
 
 	// Disabling replay must not silently discard an opt-in WAL profile.

@@ -524,7 +524,17 @@ func (r *Runner) broadcast(sc *stepCtx, b consensus.Broadcast) {
 		r.appendInternal(consensus.BroadcastFailed{Code: m.Code, View: m.View}, "signer_missing", sc.output)
 		return
 	}
-	sig, err := r.signVoteSource(privval.VoteRequest{Msg: m, SealData: b.SealData, BadBlockReleased: b.BadBlockReleased}, source)
+	request := privval.VoteRequest{Msg: m, SealData: b.SealData, BadBlockReleased: b.BadBlockReleased}
+	if r.missedVotes != nil {
+		if err := r.missedVotes.Check(request); privval.IsRefusal(err) {
+			if source != nil {
+				source.Result, source.Unavailable = "refused", "source_missing"
+			}
+			r.refused(sc, m, err)
+			return
+		}
+	}
+	sig, err := r.signVoteSource(request, source)
 	if err != nil {
 		if source != nil {
 			source.Result = "refused"
@@ -541,6 +551,9 @@ func (r *Runner) broadcast(sc *stepCtx, b consensus.Broadcast) {
 	}
 	c := *m
 	c.Seal, c.Signature = sig.Seal, sig.Signature
+	if r.missedVotes != nil {
+		r.missedVotes.Add(&c)
+	}
 	if r.validatorHistory != nil && (len(sig.Signature) != 65 || len(sig.Seal) > 96) {
 		r.halt(errValidatorHistoryProfile)
 		return

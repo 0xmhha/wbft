@@ -1350,6 +1350,16 @@ restricts what such a validator signs at the height:
 Every refusal is a HEALTH record `privval_refusal`, and the error of the signer
 is `privval.ErrDoubleSign`.
 
+The write-ahead log holds the own votes too, and each of them is on disk before
+the node sends it. When the core starts, the runner compares the votes from the
+open height on with the sign state. When the state lacks one of them at a height
+above its sign floor, it is an older copy, or it was removed. The runner then
+logs the error `the sign state lacks votes that this validator signed` and
+applies the same rules to the votes of the log. This is always on, also without
+a replay. It cannot help when the log is as old as the sign state, is missing or
+is damaged before these votes, so it is no reason to restore an older copy of
+either.
+
 The rules can cost time. The validator votes again when its core is back in the
 round that it had reached. When all validators lose their log in the same
 round, the height takes about as long as it took to get there. In the simulator
@@ -1429,13 +1439,20 @@ miss, the network stands still, because no new block proves anything. Make sure
 that no former process of these validators runs, start as many of them with
 `TakeoverGuard` off as the quorum needs, and switch it on again as soon as the
 chain goes on. Without the guard such a validator may sign twice at a height
-that its former process signed; the node logs a warning at every start.
+that its former process signed; the node logs a warning at every start. The
+votes in its write-ahead log still count: after a COMMIT there, a validator that
+lost its lock refuses every ROUND-CHANGE of the height, with or without the
+guard. Do not remove the log to get around this, because the validator could
+then sign a second block. Start a node that stored the block of the height
+instead.
 
 **What it does not cover.** The first two heights of a membership and the
 votes of its first ten seconds (twenty, when the clocks differ by ten); a former
 process that still runs; clocks that differ by more than ten seconds; and an
 older copy of the file, which looks complete. Do not bring back an older copy of
-the file: start without it instead.
+the file: start without it instead. In each of these cases the votes for the open
+height that the write-ahead log of this node holds still count (see "Starting
+without the state of the core").
 
 **Downgrade.** The file has format 3 as long as it has a kept start, and its
 former format again once the state is settled. A version without the guard does
