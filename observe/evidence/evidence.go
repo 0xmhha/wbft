@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"os"
 	"path"
 	"strings"
 	"sync"
@@ -121,19 +120,7 @@ func (s *Store) Add(r Record) error {
 			return err
 		}
 	}
-	f, err := s.fs.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return fsys.AppendFileSync(s.fs, s.dir, name, line, 0o600)
 }
 
 // prune removes the rotated files whose newest record is past the age
